@@ -1,0 +1,102 @@
+import { type CartStore, coreStoreIds, cultureCircleCart, desertcartCart, isAmazonStore, isWebStore, storeIds, storePermissionPatterns, storefrontHosts, stores, type StoreId } from "../lib/cart";
+import { catalogEntry, registrableDomain, webPermissionPatterns, webStoreFor, type WebStoreId } from "../lib/web-stores";
+
+declare const __APP_ORIGIN__: string;
+declare const __DEMO__: boolean;
+export const origin = __APP_ORIGIN__;
+export const demo = __DEMO__;
+
+/** Registrable domains served by a dedicated adapter, which must never be read as a web store. */
+const dedicatedDomains = new Set(storeIds.flatMap(store => {
+  const config = stores[store];
+  return [config.host, ..."cartHost" in config ? [config.cartHost] : []].map(host => registrableDomain(host) ?? host);
+}));
+
+export function storeFor(url: string): CartStore | undefined {
+  return dedicatedStoreFor(url) ?? webStore(url);
+}
+
+/** The web store for a page, unless the page belongs to a store with a dedicated adapter. */
+export function webStore(url: string): WebStoreId | undefined {
+  if (demo) return undefined;
+  const store = webStoreFor(url);
+  return store && !dedicatedDomains.has(store.slice(4)) ? store : undefined;
+}
+
+export function dedicatedStoreFor(url: string): StoreId | undefined {
+  try {
+    const parsed = new URL(url);
+    if (demo) return coreStoreIds.find(store => parsed.origin === origin &&
+      (parsed.pathname === "/demo/" + store || parsed.pathname.startsWith("/demo/" + store + "/")));
+    if (parsed.protocol !== "https:" || parsed.port || parsed.username || parsed.password) return undefined;
+    if (isReebokCart(parsed)) return "reebok";
+    if (parsed.hostname === stores.ebay.cartHost && parsed.pathname === "/") return "ebay";
+    return storeIds.find(store => storefrontHosts(store).includes(parsed.hostname));
+  } catch { return undefined; }
+}
+
+function isReebokCart(url: URL) {
+  return url.hostname === stores.reebok.cartHost && /^\/checkout\/?$/.test(url.pathname)
+    && url.searchParams.getAll("step").length === 1 && url.searchParams.get("step") === "1";
+}
+
+export function patterns(store: CartStore) {
+  if (isWebStore(store)) return webPermissionPatterns(store);
+  if (demo) return [origin.replace(/:\d+$/, "") + "/demo/" + store, origin.replace(/:\d+$/, "") + "/demo/" + store + "/*"];
+  return storePermissionPatterns(store);
+}
+
+/** Cart pages where the frame shim lets a hidden reader tab render. */
+export function frameCartPatterns(store: ReaderStore) {
+  if (isWebStore(store)) return [];
+  if (store === "culture-circle" || store === "desertcart" || store === "ebay" || store === "ozon" || store === "temu") return [];
+  const config = stores[store];
+  const path = config.cart.split("?")[0];
+  const hosts = "cartHost" in config ? [config.cartHost] : storefrontHosts(store);
+  const paths = isAmazonStore(store) ? [path, "/cart"] : [path];
+  return paths.flatMap(cartPath => hosts.map(host => "https://" + host + cartPath + "*"));
+}
+
+export const apiUrl =(path: string) => origin + "/api/extension/" + path;
+
+export const readerStores = storeIds;
+/** Every store can have its cart read in a background tab; web stores use their recipe's or catalog's cart page. */
+export type ReaderStore = CartStore;
+export function isReaderStore(store: CartStore | undefined): store is ReaderStore {
+  return store !== undefined;
+}
+
+// Paths that are a cart on most shops. A recipe or catalog entry can name a store's own path.
+export const genericCartPath = /(?:^|\/)(?:cart|carts|bag|basket|trolley|viewcart|shoppingcart|shopping-cart|shopping-bag|shoppingbag|my-cart|mycart)(?:\/|\.html?|\.php|\.aspx|$)|\/checkout\/cart|CheckoutCartDisplayView/i;
+
+export function webCartPage(store: WebStoreId, url: URL) {
+  const catalog = catalogEntry(store);
+  if (catalog) {
+    const cart = new URL(catalog.cart);
+    if (cart.pathname !== "/" && url.hostname === cart.hostname && url.pathname.replace(/\/$/, "") === cart.pathname.replace(/\/$/, "")) return true;
+  }
+  return genericCartPath.test(url.pathname);
+}
+
+export function cartReaderStore(url: string): ReaderStore | undefined {
+  const store = storeFor(url);
+  if (!isReaderStore(store)) return undefined;
+  const parsed = new URL(url);
+  if (isWebStore(store)) return webCartPage(store, parsed) ? store : undefined;
+  const path = parsed.pathname;
+  if (store === "culture-circle" && path + parsed.hash === cultureCircleCart) return store;
+  if (store === "desertcart" && path + parsed.hash === desertcartCart) return store;
+  if (isAmazonStore(store) && /^\/(?:gp\/cart\/view\.html|cart)\/?$/.test(path)) return store;
+  if ((store === "flipkart" || store === "shopsy") && /^\/viewcart\/?$/.test(path)) return store;
+  if (store === "meesho" && /^\/mcheckout\/cart\/?$/.test(path)) return store;
+  if (store === "temu" && path === stores.temu.cart) return store;
+  if (store === "ebay" && parsed.hostname === stores.ebay.cartHost && path === "/") return store;
+  if (store === "ozon" && /^\/cart\/?$/.test(path)) return store;
+  if (store === "myntra" && /^\/checkout\/cart\/?$/.test(path)) return store;
+  if (store === "nykaa" && /^\/shoppingBag\/?$/.test(path)) return store;
+  if (store === "adidas" && /^\/cart\/?$/.test(path)) return store;
+  if (store === "nike" && /^\/v2\/checkout\/?$/.test(path) && !parsed.searchParams.has("step")) return store;
+  if (store === "reebok" && isReebokCart(parsed)) return store;
+  if (store === "puma" && /^\/in\/en\/cart\/?$/.test(path)) return store;
+  return undefined;
+}

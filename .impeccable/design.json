@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-19T02:59:03.904Z",
+  "title": "Design System: Cartfolio",
+  "extensions": {
+    "breakpoints": [
+      { "name": "desktop-product-grid", "value": "1070px" },
+      { "name": "horizontal-navigation", "value": "790px" },
+      { "name": "mobile-layout", "value": "600px" },
+      { "name": "compact-retailer-navigation", "value": "425px" }
+    ],
+    "typographyMeta": {
+      "display": { "displayName": "Inter", "purpose": "Page titles" },
+      "body": { "displayName": "Inter", "purpose": "Navigation, controls and cart data" }
+    }
+  },
+  "components": [{
+    "name": "Primary button",
+    "kind": "button",
+    "refersTo": "button-primary",
+    "description": "The main action in the current view.",
+    "html": "<button type=\"button\" class=\"ds-primary\">Pair Chrome</button>",
+    "css": ".ds-primary { background: var(--button-fill, linear-gradient(180deg, #3b86ff 0%, #1b6ef0 26%, #1668ef 62%, #066dff 100%)); color: #fff; border: 1px solid var(--button-border, #045ede); border-radius: 10px; padding: 8px 13px; min-height: 40px; font: 600 .875rem var(--body, sans-serif); box-shadow: inset 0 1px 0 #ffffff62; } .ds-primary:hover { background: var(--button-hover, #1767e8); } .ds-primary:focus-visible { outline: 2px solid var(--blue-ink, #164fab); outline-offset: 3px; }"
+  }],
+  "narrative": {
+    "northStar": "Find a cart item and check when it is expected",
+    "overview": "Open cart headings, soft blue-to-lime gradients, and bright blue actions frame product photos and delivery estimates.",
+    "keyCharacteristics": ["Searchable retailer groups", "Photo grid and compact list", "Product details panel", "History grouped by date"]
+  }
+}

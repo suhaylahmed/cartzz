@@ -1,0 +1,52 @@
+{
+  "name": "cartfolio",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "demo": "node scripts/demo.mjs",
+    "dev": "next dev --hostname 127.0.0.1",
+    "build": "next build",
+    "start": "next start --hostname 127.0.0.1",
+    "extension": "node scripts/build-extension.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test tests/*.test.ts",
+    "test:amazon": "node scripts/amazon-smoke.mjs",
+    "test:flipkart": "node scripts/flipkart-smoke.mjs",
+    "test:nykaa": "node scripts/nykaa-smoke.mjs",
+    "test:athletic": "node scripts/athletic-smoke.mjs",
+    "test:marketplaces": "node scripts/marketplace-smoke.mjs",
+    "test:web-stores": "node scripts/web-stores-smoke.mjs",
+    "test:live-stores": "node scripts/live-stores-probe.mjs",
+    "test:browser": "node scripts/smoke.mjs",
+    "test:deals-ui": "node scripts/deals-ui-smoke.mjs"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.3.14",
+    "@fontsource-variable/inter": "^5.2.0",
+    "@number-flow/react": "^0.6.2",
+    "@supabase/ssr": "^0.8.0",
+    "@supabase/supabase-js": "^2.100.0",
+    "lucide-react": "^0.577.0",
+    "next": "^16.2.0",
+    "pg": "^8.16.3",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "sharp": "^0.35.5",
+    "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.1.36",
+    "@types/node": "^24.0.0",
+    "@types/pg": "^8.15.6",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "esbuild": "^0.27.0",
+    "playwright": "^1.58.0",
+    "tsx": "^4.21.0",
+    "typescript": "^5.9.3"
+  }
+}

@@ -1,0 +1,60 @@
+import { build } from "esbuild";
+import { copyFile, cp, mkdir, writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import sharp from "sharp";
+import { storeIds, storePermissionPatterns } from "../lib/cart.ts";
+
+const production = process.argv.includes("--production");
+const fixtures = process.argv.includes("--fixtures");
+const localPilot = !production && !fixtures;
+const version = "0.5.0";
+if (production && fixtures) throw new Error("Select either production or fixtures.");
+const origin = new URL(process.env.CARTFOLIO_ORIGIN || "http://127.0.0.1:3000");
+if (origin.pathname !== "/" || origin.search || origin.hash || origin.username || origin.password) {
+  throw new Error("CARTFOLIO_ORIGIN must be an origin without a path or credentials.");
+}
+if (production ? origin.protocol !== "https:" || !!origin.port
+  : origin.protocol !== "http:" || !["127.0.0.1", "localhost"].includes(origin.hostname)) {
+  throw new Error("Use a public HTTPS origin for production or a loopback HTTP origin for the demo.");
+}
+// Keep the original unpacked directory so an installed pilot can reload and keep its pairing.
+const output = resolve(process.env.CARTFOLIO_EXTENSION_DIR || "extension-dist/" + (production ? "production" : fixtures ? "fixtures" : "demo"));
+await mkdir(output, { recursive: true });
+// "https://*/*" is optional: it shows no install warning, and lets "Track this store" ask Chrome for one
+// shop's site at a time.
+const storePermissions = fixtures ? [] : [...storeIds.flatMap(storePermissionPatterns), "https://*/*"];
+const manifest = {
+  manifest_version: 3, version, minimum_chrome_version: "120", incognito: "not_allowed",
+  name: production ? "Cartfolio" : fixtures ? "Cartfolio Fixtures" : "Cartfolio",
+  description: "View your shopping carts, cart history and retailer delivery estimates in one dashboard.",
+  action: { default_popup: "popup.html", default_icon: "icon.png" },
+  icons: { 16: "icon-16.png", 48: "icon-48.png", 128: "icon.png" },
+  background: { service_worker: "worker.js", type: "module" },
+  permissions: ["storage", "scripting", "alarms", "activeTab"],
+  host_permissions: [origin.protocol + "//" + origin.hostname + "/*"],
+  ...(storePermissions.length ? { optional_host_permissions: storePermissions } : {}),
+  ...(localPilot ? { commands: { "enable-amazon-india": {
+    suggested_key: { default: "Ctrl+Shift+Y" }, description: "Enable Amazon cart capture"
+  } } } : {})
+};
+const define = {
+  __APP_ORIGIN__: JSON.stringify(origin.origin),
+  __DEMO__: JSON.stringify(fixtures),
+  __LOCAL_PILOT__: JSON.stringify(localPilot),
+  __CARTFOLIO_VERSION__: JSON.stringify(version)
+};
+await Promise.all([
+  build({ entryPoints: ["extension/worker.ts", "extension/popup.ts"], outdir: output,
+    bundle: true, format: "esm", platform: "browser", target: "chrome120", minify: production, define }),
+  build({ entryPoints: ["extension/content.ts", "extension/reader-shim.ts"], outdir: output,
+    bundle: true, format: "iife", platform: "browser", target: "chrome120", minify: production, define }),
+  writeFile(resolve(output, "manifest.json"), JSON.stringify(manifest, null, 2)),
+  ...["popup.html", "popup.css"].map(file => copyFile("extension/" + file, resolve(output, file))),
+  cp("public/retailers", resolve(output, "retailers"), { recursive: true }),
+  copyFile("app/theme.css", resolve(output, "theme.css")),
+  copyFile("node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2", resolve(output, "inter-latin-wght-normal.woff2")),
+  copyFile("node_modules/@fontsource-variable/inter/LICENSE", resolve(output, "Inter-OFL.txt")),
+  ...[16, 48, 128].map(size => sharp("extension/icon.svg").resize(size).png()
+    .toFile(resolve(output, size === 128 ? "icon.png" : "icon-" + size + ".png")))
+]);
+console.log("Extension built at " + output);

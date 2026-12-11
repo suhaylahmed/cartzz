@@ -1,0 +1,162 @@
+import { priceCurrency, type PriceCurrency } from "../../lib/cart";
+import { toMinor } from "../../lib/web-stores";
+
+export function visible(node: Element | null): node is HTMLElement {
+  if (!(node instanceof HTMLElement) || !node.getClientRects().length) return false;
+  const style = getComputedStyle(node);
+  return style.visibility !== "hidden" && style.display !== "none" && !node.closest("[hidden], [aria-hidden=true]");
+}
+
+/** Rendered on screen. Unlike `visible`, decorative `aria-hidden` wrappers (common around product photos) still count. */
+export function rendered(node: Element | null): node is HTMLElement {
+  if (!(node instanceof HTMLElement) || !node.getClientRects().length) return false;
+  const style = getComputedStyle(node);
+  return style.visibility !== "hidden" && style.display !== "none" && !node.closest("[hidden]");
+}
+
+export function tidy(text: string | null | undefined) {
+  return text?.replace(/\s+/g, " ").trim() || null;
+}
+
+export function textOf(node: Element | null) {
+  if (!node) return null;
+  if (node instanceof HTMLInputElement || node instanceof HTMLSelectElement || node instanceof HTMLTextAreaElement) return tidy(node.value);
+  return tidy(node instanceof HTMLElement ? node.innerText : node.textContent);
+}
+
+/** Short, stable hash for keys built from text (FNV-1a, 32-bit, hex). */
+export function hash(text: string) {
+  let value = 0x811c9dc5;
+  for (let index = 0; index < text.length; index++) {
+    value ^= text.charCodeAt(index);
+    value = Math.imul(value, 0x01000193);
+  }
+  return (value >>> 0).toString(16).padStart(8, "0");
+}
+
+export function safeKey(value: unknown) {
+  const key = typeof value === "number" ? String(value) : typeof value === "string" ? value.trim() : "";
+  if (/^[a-z0-9._:-]{1,180}$/i.test(key)) return key;
+  return key ? "h:" + hash(key) : null;
+}
+
+const symbols: [RegExp, PriceCurrency | "$" | "¥" | "kr" | "own"][] = [
+  [/US\$|USD/i, "USD"], [/C\$|CA\$|CAD/i, "CAD"], [/A\$|AU\$|AUD/i, "AUD"], [/S\$|SGD/i, "SGD"], [/HK\$|HKD/i, "HKD"],
+  [/NZ\$|NZD/i, "NZD"], [/R\$|BRL/i, "BRL"], [/MX\$|MXN/i, "MXN"], [/₹|\bRs\.?|\bINR\b/i, "INR"], [/£|\bGBP\b/i, "GBP"],
+  [/€|\bEUR\b/i, "EUR"], [/₽|\bRUB\b|руб/i, "RUB"], [/\bAED\b|د\.إ|\u20C3/i, "AED"], [/\bSAR\b|﷼|ر\.س/i, "SAR"], [/₩|\bKRW\b/i, "KRW"],
+  [/₺|\bTRY\b/i, "TRY"], [/zł|\bPLN\b/i, "PLN"], [/\bCHF\b/i, "CHF"], [/₪|\bILS\b/i, "ILS"], [/\bJPY\b|円/i, "JPY"],
+  [/\bCNY\b|RMB|元/i, "CNY"], [/₱|\bPHP\b/i, "PHP"], [/฿|\bTHB\b/i, "THB"], [/₫|\bVND\b/i, "VND"], [/\bRM\b|\bMYR\b/i, "MYR"],
+  [/\bRp\b|\bIDR\b/i, "IDR"], [/\bQAR\b/i, "QAR"], [/\bKWD\b/i, "KWD"], [/\bZAR\b/i, "ZAR"], [/\bEGP\b/i, "EGP"],
+  [/\$/, "$"], [/¥/, "¥"], [/\bkr\b/i, "kr"],
+  // A private-use glyph from a store's icon font (noon draws the new dirham sign this way) means the store's own currency.
+  [/[\uE000-\uF8FF]/, "own"]
+];
+const amountPattern = /(?:[A-Z]{2,3}\$?|[₹£€₽₩₺₪₱฿₫$¥﷼\u20C3\uE000-\uF8FF]|Rs\.?|RM|Rp|zł|kr|د\.إ|ر\.س)\s?-?\d[\d.,\s']*\d?|\d[\d.,\s']*\s?(?:[₹£€₽₩₺₪₱฿₫$¥]|zł|kr|руб\.?|[A-Z]{3}\b)/g;
+
+export type Money = { minor: number; currency: PriceCurrency };
+
+/** Every money amount written in a piece of text, in order. */
+export function amounts(text: string | null | undefined, fallback: PriceCurrency): Money[] {
+  if (!text || text.length > 600) return [];
+  const found: Money[] = [];
+  for (const match of text.matchAll(amountPattern)) {
+    const money = parseMoney(match[0], fallback);
+    if (money) found.push(money);
+  }
+  return found;
+}
+
+export function parseMoney(text: string, fallback: PriceCurrency): Money | null {
+  const symbol = symbols.find(([pattern]) => pattern.test(text))?.[1];
+  if (!symbol) return null;
+  const dollar = ["USD", "CAD", "AUD", "SGD", "HKD", "NZD", "MXN"];
+  const currency: PriceCurrency = symbol === "$" ? (dollar.includes(fallback) ? fallback : "USD")
+    : symbol === "¥" ? (fallback === "CNY" ? "CNY" : "JPY")
+    : symbol === "own" ? fallback
+    : symbol === "kr" ? (["SEK", "NOK", "DKK"].includes(fallback) ? fallback : "SEK")
+    : symbol;
+  const digits = text.replace(/[^\d.,']/g, "").replace(/'/g, "");
+  if (!/\d/.test(digits)) return null;
+  const amount = parseNumber(digits);
+  return amount === null || amount < 0 || amount > 10_000_000 ? null : { minor: toMinor(amount, currency), currency };
+}
+
+/** Reads "1,299.00", "1.299,00", "12,99" and "1 299" as numbers. */
+export function parseNumber(digits: string): number | null {
+  const clean = digits.replace(/\s/g, "").replace(/^[.,]+|[.,]+$/g, "");
+  if (!clean) return null;
+  const lastComma = clean.lastIndexOf(","), lastDot = clean.lastIndexOf(".");
+  let normalized: string;
+  if (lastComma >= 0 && lastDot >= 0) {
+    const decimal = lastComma > lastDot ? "," : ".";
+    normalized = clean.split(decimal === "," ? "." : ",").join("").replace(decimal, ".");
+  } else if (lastComma >= 0) {
+    normalized = /,\d{1,2}$/.test(clean) && clean.split(",").length === 2 ? clean.replace(",", ".") : clean.replaceAll(",", "");
+  } else {
+    // "1.299" and "12.499.000" use dots for thousands; "12.99" is a decimal.
+    normalized = /^\d{1,3}(?:\.\d{3})+$/.test(clean) ? clean.replaceAll(".", "") : clean;
+  }
+  const value = Number(normalized);
+  return Number.isFinite(value) ? value : null;
+}
+
+export function currencyOf(value: unknown): PriceCurrency | null {
+  const parsed = priceCurrency.safeParse(typeof value === "string" ? value.trim().toUpperCase() : value);
+  return parsed.success ? parsed.data : null;
+}
+
+/** The page's own currency: product data, Open Graph, or microdata. */
+export function pageCurrency(): PriceCurrency | null {
+  const meta = document.querySelector("meta[property='product:price:currency'], meta[property='og:price:currency'], [itemprop=priceCurrency]");
+  const fromMeta = currencyOf(meta?.getAttribute("content") ?? meta?.textContent);
+  if (fromMeta) return fromMeta;
+  for (const product of jsonLdProducts()) {
+    const offer = Array.isArray(product.offers) ? product.offers[0] : product.offers;
+    const currency = currencyOf((offer as Record<string, unknown> | undefined)?.priceCurrency);
+    if (currency) return currency;
+  }
+  return null;
+}
+
+type JsonLd = Record<string, unknown>;
+export function jsonLdProducts(): JsonLd[] {
+  const products: JsonLd[] = [];
+  const visit = (value: unknown, depth: number) => {
+    if (!value || typeof value !== "object" || depth > 4 || products.length > 20) return;
+    if (Array.isArray(value)) { for (const entry of value) visit(entry, depth + 1); return; }
+    const record = value as JsonLd;
+    const type = record["@type"];
+    if (type === "Product" || (Array.isArray(type) && type.includes("Product"))) products.push(record);
+    if (record["@graph"]) visit(record["@graph"], depth + 1);
+    if (record.mainEntity) visit(record.mainEntity, depth + 1);
+  };
+  for (const script of document.querySelectorAll("script[type='application/ld+json']")) {
+    if ((script.textContent?.length ?? 0) > 200_000) continue;
+    try { visit(JSON.parse(script.textContent ?? ""), 0); } catch { /* Stores sometimes ship invalid JSON-LD. */ }
+  }
+  return products;
+}
+
+export function quantityFrom(text: string | null | undefined) {
+  const match = text?.match(/^(?:(?:qty|quantity|menge|cantidad|quantité)\s*:?\s*)?(\d{1,3})$/i)
+    ?? text?.match(/\b(?:qty|quantity)\s*:?\s*(\d{1,3})\b/i);
+  return match && +match[1] > 0 && +match[1] <= 999 ? +match[1] : null;
+}
+
+export function absoluteUrl(value: string | null | undefined, base = globalThis.location?.href) {
+  if (!value) return null;
+  try { return new URL(value.startsWith("//") ? "https:" + value : value, base).href; } catch { return null; }
+}
+
+export function imageSource(image: Element | null) {
+  if (!(image instanceof HTMLImageElement)) {
+    const background = image instanceof HTMLElement ? image.style.backgroundImage.match(/^url\(["']?([^"')]+)/)?.[1] : null;
+    return absoluteUrl(background ?? image?.getAttribute("data-src") ?? null);
+  }
+  const candidates = [image.currentSrc, image.getAttribute("data-src"), image.getAttribute("data-original"),
+    image.getAttribute("data-lazy-src"), image.src, ...(image.getAttribute("srcset") ?? "").split(",").map(part => part.trim().split(/\s+/)[0])];
+  for (const candidate of candidates) {
+    if (candidate && !candidate.startsWith("data:")) return absoluteUrl(candidate);
+  }
+  return null;
+}

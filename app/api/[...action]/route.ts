@@ -1,0 +1,186 @@
+import { z } from "zod";
+import { cartStore, observationSchema } from "@/lib/cart";
+import { comparisonInput } from "@/lib/comparison";
+import { deleteListInput, removeSavedInput, saveInput } from "@/lib/saved";
+import { currentUser, returnPath, signInDemo, signOut, supabaseAuth } from "@/server/auth";
+import { appOrigin, database, demoMode } from "@/server/db";
+import * as repo from "@/server/repository";
+import { compareCartItem, openSavedProduct } from "@/server/comparison";
+import { learnInput, learnRecipe, recipeFor, recordRecipeResult, resultInput } from "@/server/recipes";
+import { webStoreId } from "@/lib/web-stores";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+export const maxDuration = 90;
+const hexDigest = z.string().regex(/^[a-f0-9]{64}$/);
+const pairing = z.strictObject({ tokenDigest: hexDigest, codeDigest: hexDigest });
+const approval = z.strictObject({ id: z.uuid(), code: z.string().regex(/^[A-F0-9]{8}$/) });
+const consent = z.strictObject({ store: cartStore, enabled: z.boolean(), name: z.string().max(200).optional() });
+const pause = z.strictObject({ store: cartStore });
+const redirect = z.strictObject({ next: z.string().max(55).optional() });
+const cursor = z.string().regex(/^\d{1,18}$/).optional();
+
+function json(value: unknown, status = 200, retryAfter?: number) {
+  return Response.json(value, { status, headers: {
+    "Cache-Control": "no-store", ...(retryAfter ? { "Retry-After": String(retryAfter) } : {}),
+  } });
+}
+
+async function body<T>(request: Request, schema: z.ZodType<T>) {
+  if (!request.headers.get("content-type")?.startsWith("application/json")) {
+    throw new repo.HttpError(415, "A JSON request is required.");
+  }
+  const reader = request.body?.getReader();
+  if (!reader) throw new repo.HttpError(400, "A request body is required.");
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > 220_000) {
+      await reader.cancel();
+      throw new repo.HttpError(413, "The cart observation is too large.");
+    }
+    chunks.push(value);
+  }
+  try { return schema.parse(JSON.parse(Buffer.concat(chunks).toString("utf8"))); }
+  catch { throw new repo.HttpError(400, "The submitted values are invalid."); }
+}
+
+function deviceToken(request: Request) {
+  const token = request.headers.get("authorization")?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
+  if (!token) throw new repo.HttpError(401, "Pair this Chrome profile to continue.");
+  return token;
+}
+
+function requireDashboardOrigin(request: Request) {
+  if (request.headers.get("origin") !== appOrigin()) throw new repo.HttpError(403, "Invalid request origin.");
+}
+
+function requireExtensionOrigin(request: Request) {
+  const origin = request.headers.get("origin");
+  const id = process.env.CHROME_EXTENSION_ID;
+  if (demoMode() && (!origin || /^chrome-extension:\/\/[a-p]{32}$/.test(origin))) return;
+  if (!id || (origin && origin !== "chrome-extension://" + id)) {
+    throw new repo.HttpError(403, "This extension build is unavailable.");
+  }
+}
+
+type Context = { params: Promise<{ action: string[] }> };
+async function handle(request: Request, context: Context) {
+  const path = (await context.params).action.join("/");
+  const url = new URL(request.url);
+  try {
+    if (request.method === "GET" && path === "config") return json({ demo: demoMode() });
+    if (request.method === "GET" && path === "health") {
+      await (await database()).query("select 1");
+      return json({ ok: true });
+    }
+    if (request.method === "GET" && path === "auth/callback") {
+      const code = url.searchParams.get("code");
+      if (code && !demoMode()) {
+        const { error } = await (await supabaseAuth()).auth.exchangeCodeForSession(code);
+        if (!error) return Response.redirect(appOrigin() + returnPath(url.searchParams.get("next")), 303);
+      }
+      return Response.redirect(appOrigin() + "/?sign-in=failed", 303);
+    }
+    if (path.startsWith("extension/")) {
+      requireExtensionOrigin(request);
+      if (request.method === "GET" && path === "extension/state") {
+        return json(await repo.deviceState(deviceToken(request)));
+      }
+      if (request.method === "GET" && path === "extension/recipe") {
+        return json(await recipeFor(deviceToken(request), webStoreId.parse(url.searchParams.get("store"))));
+      }
+      if (request.method === "POST") {
+        if (path === "extension/pair") {
+          const { tokenDigest, codeDigest } = await body(request, pairing);
+          const source = request.headers.get("x-vercel-forwarded-for") ?? "local";
+          return json(await repo.startPairing(tokenDigest, codeDigest, source.slice(0, 150)), 201);
+        }
+        const token = deviceToken(request);
+        if (path === "extension/consent") {
+          const { store, enabled, name } = await body(request, consent);
+          return json(await repo.setConsent(store, enabled, { token }, name));
+        }
+        if (path === "extension/observe") return json(await repo.applyObservation(token, await body(request, observationSchema)));
+        if (path === "extension/recipe/learn") return json(await learnRecipe(token, await body(request, learnInput)));
+        if (path === "extension/recipe/result") return json(await recordRecipeResult(token, await body(request, resultInput)));
+      }
+      throw new repo.HttpError(404, "Endpoint unavailable.");
+    }
+    if (request.method === "POST") {
+      requireDashboardOrigin(request);
+      if (path === "auth/sign-in") {
+        const { next } = await body(request, redirect);
+        if (demoMode()) {
+          await signInDemo();
+          return json({ url: returnPath(next) });
+        }
+        const callback = new URL("/api/auth/callback", appOrigin());
+        callback.searchParams.set("next", returnPath(next));
+        const { data, error } = await (await supabaseAuth()).auth.signInWithOAuth({
+          provider: "google", options: { redirectTo: callback.href }
+        });
+        if (error || !data.url) throw new repo.HttpError(503, "Google sign-in is unavailable.");
+        return json({ url: data.url });
+      }
+      if (path === "auth/sign-out") {
+        await signOut();
+        return json({ ok: true });
+      }
+    }
+    const user = await currentUser();
+    if (request.method === "GET") {
+      if (path === "dashboard") return json({ ...(await repo.dashboard(user.id)), email: user.email });
+      if (path === "saved/product") {
+        const productUrl = await openSavedProduct(user.id, z.uuid().parse(url.searchParams.get("itemId")), request.signal);
+        return new Response(null, { status: 303, headers: { Location: productUrl, "Cache-Control": "no-store" } });
+      }
+      if (path === "history") {
+        const store = cartStore.parse(url.searchParams.get("store"));
+        return json(await repo.history(user.id, store, cursor.parse(url.searchParams.get("before") ?? undefined)));
+      }
+    }
+    if (request.method === "POST") {
+      if (path === "compare") {
+        const result = await compareCartItem(user.id, await body(request, comparisonInput), request.signal,
+          request.headers.get("accept")?.includes("application/x-ndjson"),
+          request.headers.get("x-cartfolio-results") === "offers-only");
+        return result instanceof Response ? result : json(result);
+      }
+      if (path === "saved/add") return json(await repo.saveOffer(user.id, await body(request, saveInput)), 201);
+      if (path === "saved/remove") {
+        await repo.removeSaved(user.id, (await body(request, removeSavedInput)).itemId);
+        return json({ ok: true });
+      }
+      if (path === "saved/delete-list") {
+        await repo.deleteList(user.id, (await body(request, deleteListInput)).listId);
+        return json({ ok: true });
+      }
+      if (path === "device/approve") {
+        const { id, code } = await body(request, approval);
+        await repo.approvePairing(user.id, id, code);
+        return json({ ok: true });
+      }
+      if (path === "stores/pause") {
+        const { store } = await body(request, pause);
+        return json(await repo.setConsent(store, false, { user: user.id }));
+      }
+      if (path === "device/disconnect" || path === "data/delete") {
+        await repo.disconnect(user.id, path === "data/delete");
+        return json({ ok: true });
+      }
+    }
+    throw new repo.HttpError(404, "Endpoint unavailable.");
+  } catch (error) {
+    if (error instanceof repo.HttpError) return json({ error: error.message }, error.status, error.retryAfter);
+    if (error instanceof z.ZodError) return json({ error: "Invalid request values." }, 400);
+    console.error(JSON.stringify({ event: "request_failed", route: path, code: String((error as { code?: string }).code ?? "unknown") }));
+    return json({ error: "Cartfolio is temporarily unavailable. Try again." }, 503);
+  }
+}
+
+export const GET = handle;
+export const POST = handle;

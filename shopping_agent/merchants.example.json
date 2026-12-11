@@ -1,0 +1,11 @@
+{
+  "shop.example": {
+    "approved": false,
+    "kind": "retailer",
+    "seller": "Example India retailer",
+    "verification": "Vetted retailer",
+    "evidence_url": "https://shop.example/about",
+    "new_only": false
+  }
+}
+

@@ -1,0 +1,9 @@
+{
+  "store.example": {
+    "approved": false,
+    "granted_on": "2026-11-29",
+    "evidence": "Email from the store's partnerships team, 29 Nov 2026 (ref. PARTNER-1234)",
+    "search_url": "https://www.store.example/search?q={query}",
+    "categories": ["phone", "laptop", "earbuds", "television"]
+  }
+}

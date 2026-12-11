@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en-IN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cartfolio</title>
+  <link rel="stylesheet" href="theme.css">
+  <link rel="stylesheet" href="popup.css">
+  <script type="module" src="popup.js"></script>
+</head>
+<body>
+  <header class="top">
+    <img src="icon.png" width="32" height="32" alt="">
+    <strong class="wordmark">cartfolio<span class="brand-period">.</span></strong>
+    <span id="paired-mark" class="pill ok" hidden>Paired</span>
+    <span id="unpaired-mark" class="pill" hidden>Not paired</span>
+  </header>
+  <main>
+    <p id="status" role="status"></p>
+
+    <section id="pairing" hidden aria-labelledby="pairing-title">
+      <div class="hero-icon" aria-hidden="true">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 17H7A5 5 0 0 1 7 7h2"/><path d="M15 7h2a5 5 0 1 1 0 10h-2"/><line x1="8" x2="16" y1="12" y2="12"/></svg>
+      </div>
+      <h1 id="pairing-title">Connect this Chrome profile</h1>
+      <p id="pair-intro">Link Chrome to your Cartfolio dashboard, then choose which stores to sync.</p>
+      <button type="button" id="pair" class="primary wide">Pair Chrome</button>
+      <div id="verify" hidden>
+        <ol class="steps">
+          <li><span>1</span>Open the pairing page</li>
+          <li><span>2</span>Enter this code there</li>
+        </ol>
+        <div class="code-wrap">
+          <output id="code" aria-label="Pairing code"></output>
+          <button type="button" id="copy" class="ghost small" aria-label="Copy pairing code">Copy</button>
+        </div>
+        <button type="button" id="open" class="primary wide">Open pairing page</button>
+        <button type="button" id="check" class="secondary wide">I’ve entered the code</button>
+      </div>
+    </section>
+
+    <section id="connected" hidden aria-labelledby="connected-title">
+      <div class="section-head">
+        <h1 id="connected-title">Stores</h1>
+        <span id="summary" class="summary"></span>
+      </div>
+      <p class="lede">Turn a store on to sync its cart items, prices and delivery estimates. Myntra also syncs wishlist changes.</p>
+      <div id="track" class="track-card" hidden>
+        <span id="track-logo" class="retailer-logo" aria-hidden="true"></span>
+        <div class="retailer-info">
+          <strong id="track-name"></strong>
+          <span id="track-hint" class="state"></span>
+        </div>
+        <button type="button" id="track-button" class="primary small-cta">Track this store</button>
+      </div>
+      <ul id="shops" aria-label="Stores"></ul>
+      <h2 id="mine-title" class="list-title" hidden>Your other stores</h2>
+      <ul id="web-mine" aria-labelledby="mine-title" hidden></ul>
+      <details id="popular-wrap" class="popular">
+        <summary><span>Popular stores</span><span id="popular-count" class="summary"></span></summary>
+        <ul id="web-popular" aria-label="Popular stores"></ul>
+      </details>
+      <p class="fineprint">Read-only. Cartfolio never places orders or sees your store password.</p>
+    </section>
+  </main>
+  <footer>
+    <a id="dashboard" class="button primary" target="_blank" rel="noopener noreferrer">Open dashboard <span class="external-arrow" aria-hidden="true"></span></a>
+    <a id="privacy" class="quiet-link" target="_blank" rel="noopener noreferrer">Privacy</a>
+  </footer>
+</body>
+</html>

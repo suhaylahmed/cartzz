@@ -1,0 +1,13 @@
+node_modules/
+.next/
+.env*
+__pycache__/
+.venv/
+!.env.example
+next-env.d.ts
+*.tsbuildinfo
+.demo-data/
+extension-dist/
+playwright-report/
+test-results/
+probe-results/

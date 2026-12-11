@@ -1,0 +1,392 @@
+"use client";
+
+import { type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from "react";
+import { ArrowRight, ArrowUpRight, CalendarDays, Check, ChevronDown, CircleAlert, History as HistoryIcon,
+  KeyRound, LayoutGrid, Link2, List, Minus, MousePointerClick, Pause, Plus, Puzzle, RefreshCw, Search, Settings, ShieldCheck,
+  ShoppingBag, Smartphone, Trash2 } from "lucide-react";
+import { coreStoreIds as storeIds, stores, type StoreId } from "@/lib/cart";
+import { Brand } from "./brand";
+import { StoreMark } from "./cart-workspace";
+import { type ArtKind, ProductArt } from "./product-art";
+import { PricingSection } from "./pricing-section";
+
+type Props = { demo: boolean; busy: boolean; problem: string; onStart: () => void };
+
+type MockItem = { art: ArtKind; name: string; variant: string; price: string; store: StoreId; when: string; soon?: boolean };
+const mockItems: MockItem[] = [
+  { art: "sneaker", name: "Court Classic Sneakers", variant: "White · UK 8", price: "₹3,499", store: "myntra", when: "Tomorrow", soon: true },
+  { art: "headphones", name: "Wireless ANC Headphones", variant: "Midnight", price: "₹5,990", store: "amazon", when: "Sat, 23 Nov", soon: true },
+  { art: "lamp", name: "Studio Desk Lamp", variant: "Charcoal", price: "₹2,299", store: "flipkart", when: "25–27 Nov" },
+  { art: "lipstick", name: "Matte Lip Colour", variant: "Rosewood", price: "₹499", store: "nykaa", when: "26 Nov" }
+];
+
+const faqs = [
+  { q: "Which stores does Cartfolio support?",
+    a: "Amazon, Flipkart, Myntra and Nykaa have dedicated readers. On any other shopping site, such as AJIO, Croma, Walmart or a small independent shop, choose Track this store in the Chrome extension and allow access to that site. You can switch each store on or off at any time." },
+  { q: "Do I need to give Cartfolio my store passwords?",
+    a: "No. Cartfolio never asks for retailer credentials. The extension reads the cart page you already see in your own signed-in browser. It doesn't place orders or change your cart." },
+  { q: "Where do delivery dates come from?",
+    a: "From the retailer. When a store shows an expected delivery date or range for an item, Cartfolio saves it with that item. If the store shows nothing, you'll see “Estimate unavailable” instead of a guess." },
+  { q: "Can I use it on my phone?",
+    a: "Yes. Carts are captured in desktop Chrome, and the dashboard works on any phone, tablet or computer once you sign in." },
+  { q: "How do I pause or delete my data?",
+    a: "Pause capture per store from the dashboard or extension. In Settings you can disconnect Chrome, or delete all synced carts and history in one step." }
+];
+
+function scrollTo(id: string) {
+  document.getElementById(id)?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+}
+
+/** Cursor-following light on hoverable cards (21st.dev “Spotlight” pattern). */
+function spotlight(event: ReactPointerEvent<HTMLElement>) {
+  if (event.pointerType !== "mouse") return;
+  const card = (event.target as HTMLElement).closest<HTMLElement>(".lp-spot");
+  if (!card) return;
+  const box = card.getBoundingClientRect();
+  card.style.setProperty("--mx", event.clientX - box.left + "px");
+  card.style.setProperty("--my", event.clientY - box.top + "px");
+}
+
+const sections = [["features", "Features"], ["how", "How it works"], ["privacy", "Privacy"], ["pricing", "Pricing"], ["faq", "FAQ"]] as const;
+
+/** Full-width header that morphs into a floating capsule on scroll, with a sliding active-section pill. */
+function Nav({ demo, busy, onStart }: { demo: boolean; busy: boolean; onStart: () => void }) {
+  const [scrolled, setScrolled] = useState(false);
+  const [active, setActive] = useState<string | null>(null);
+  const [pill, setPill] = useState<{ left: number; width: number } | null>(null);
+  const nav = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 16);
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    const seen = new Map<string, boolean>();
+    const observer = new IntersectionObserver(entries => {
+      for (const entry of entries) seen.set(entry.target.id, entry.isIntersecting);
+      // The last section crossing the reading line wins, so nested “privacy” beats “features”.
+      setActive(sections.map(([id]) => id).filter(id => seen.get(id)).at(-1) ?? null);
+    }, { rootMargin: "-45% 0px -50% 0px" });
+    for (const [id] of sections) {
+      const element = document.getElementById(id);
+      if (element) observer.observe(element);
+    }
+    return () => { window.removeEventListener("scroll", onScroll); observer.disconnect(); };
+  }, []);
+
+  useEffect(() => {
+    const link = active ? nav.current?.querySelector<HTMLElement>(`a[href="#${active}"]`) : null;
+    setPill(link ? { left: link.offsetLeft, width: link.offsetWidth } : null);
+  }, [active, scrolled]);
+
+  return <header className={"lp-nav" + (scrolled ? " is-scrolled" : "")}>
+    <div className="lp-nav-inner">
+      <Brand />
+      <nav aria-label="Main" ref={nav}>
+        <span className="lp-nav-pill" aria-hidden="true" data-on={Boolean(pill)}
+          style={pill ? { translate: pill.left + "px 0", width: pill.width } : undefined} />
+        {sections.map(([id, label]) => <a key={id} href={"#" + id} aria-current={active === id ? "true" : undefined}>{label}</a>)}
+      </nav>
+      <button className="button primary lp-nav-cta lp-shine" disabled={busy} onClick={onStart}>
+        {demo ? "Open dashboard" : "Get started"} <ArrowRight size={16} /></button>
+      <span className="lp-progress" aria-hidden="true" />
+    </div>
+  </header>;
+}
+
+/** Single-open accordion with a smooth height transition and a plus that turns into a minus. */
+function Faq({ demo, busy, onStart }: { demo: boolean; busy: boolean; onStart: () => void }) {
+  const [open, setOpen] = useState<number | null>(0);
+  return <div className="lp-faq-list">
+    {faqs.map((faq, index) => {
+      const expanded = open === index;
+      return <div key={faq.q} className={"lp-faq-item" + (expanded ? " open" : "")}>
+        <h3><button type="button" id={"faq-q-" + index} aria-expanded={expanded} aria-controls={"faq-a-" + index}
+          onClick={() => setOpen(expanded ? null : index)}>
+          {faq.q}<span className="lp-faq-icon" aria-hidden="true" /></button></h3>
+        <div className="lp-faq-panel" id={"faq-a-" + index} role="region" aria-labelledby={"faq-q-" + index} inert={!expanded}>
+          <div><p>{faq.a}</p></div>
+        </div>
+      </div>;
+    })}
+    <div className="lp-faq-cta"><strong>Ready to see all your carts together?</strong>
+      <button className="button primary lp-shine" disabled={busy} onClick={onStart}>{demo ? "Open dashboard" : "Get started"} <ArrowRight size={16} /></button></div>
+  </div>;
+}
+
+function FloatCard({ item, className }: { item: MockItem; className: string }) {
+  return <div className={"lp-float " + className} aria-hidden="true">
+    <div className="lp-float-art"><ProductArt kind={item.art} /></div>
+    <div className="lp-float-body">
+      <span className="lp-float-store"><StoreMark store={item.store} />{stores[item.store].name}</span>
+      <strong>{item.name}</strong>
+      <span className="lp-float-row"><b>{item.price}</b><em className={item.soon ? "soon" : undefined}><CalendarDays size={12} />{item.when}</em></span>
+    </div>
+  </div>;
+}
+
+function DashboardMock() {
+  return <div className="lp-browser" aria-hidden="true">
+    <div className="lp-browser-bar"><i /><i /><i /><span>cartfolio.app</span></div>
+    <div className="lp-mock">
+      <aside className="lp-mock-side">
+        <div className="lp-mock-brand"><span><ShoppingBag size={13} /></span>cartfolio<b>.</b></div>
+        <p className="lp-mock-nav on"><LayoutGrid size={13} />All carts</p>
+        <p className="lp-mock-nav"><HistoryIcon size={13} />History</p>
+        <p className="lp-mock-nav"><Settings size={13} />Settings</p>
+        <small>Retailers</small>
+        {storeIds.map((store, index) => <p className="lp-mock-nav" key={store}><StoreMark store={store} />{stores[store].name}
+          <em>{[3, 2, 4, 1][index]}</em></p>)}
+      </aside>
+      <div className="lp-mock-main">
+        <div className="lp-mock-head"><div><small>Good evening</small><strong>Here’s what’s in your carts</strong></div>
+          <span className="lp-mock-pill"><i />4 stores syncing</span></div>
+        <div className="lp-mock-kpis">
+          {[["Items in carts", "10", "across 4 stores", "up"], ["Estimated value", "₹18,436", "last observed prices", ""],
+            ["Arriving this week", "6", "next: tomorrow", "up"], ["Stores syncing", "4/4", "all up to date", "up"]].map(([label, value, note, tone]) =>
+            <div className="lp-mock-kpi" key={label}><small>{label}</small><strong>{value}</strong>
+              <span className={tone}>{note}</span></div>)}
+        </div>
+        <div className="lp-mock-panels">
+          <div className="lp-mock-panel">
+            <p className="lp-mock-title">Arriving soon</p>
+            {mockItems.map(item => <div className="lp-mock-row" key={item.name}>
+              <span className="lp-mock-thumb"><ProductArt kind={item.art} /></span>
+              <span className="lp-mock-name">{item.name}<small>{stores[item.store].name}</small></span>
+              <em className={item.soon ? "soon" : undefined}>{item.when}</em>
+            </div>)}
+          </div>
+          <div className="lp-mock-grid">
+            {(["shirt", "watch", "mug"] as ArtKind[]).map((art, index) => <div className="lp-mock-card" key={art}>
+              <span className="lp-mock-cardart"><ProductArt kind={art} /></span>
+              <span className="lp-mock-cardname">{["Linen Relaxed Shirt", "Field Watch 38mm", "Travel Mug 450 ml"][index]}</span>
+              <b>{["₹1,499", "₹4,250", "₹1,099"][index]}</b>
+              <em className={index === 1 ? "" : "soon"}><CalendarDays size={10} />{["Tomorrow", "24–26 Nov", "Sat, 23 Nov"][index]}</em>
+            </div>)}
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>;
+}
+
+function PhoneMock() {
+  return <div className="lp-phone" aria-hidden="true">
+    <div className="lp-phone-screen">
+      <div className="lp-phone-notch" />
+      <div className="lp-phone-top"><span className="lp-mock-brand"><span><ShoppingBag size={11} /></span>cartfolio<b>.</b></span></div>
+      <div className="lp-phone-chips">{storeIds.map(store => <span key={store}><StoreMark store={store} /></span>)}</div>
+      <p className="lp-phone-h">Shopping carts</p>
+      <div className="lp-phone-next"><CalendarDays size={14} /><span><small>Next expected delivery</small>Court Classic Sneakers<em>Tomorrow · Myntra</em></span></div>
+      <div className="lp-phone-grid">
+        {mockItems.map(item => <div key={item.name} className="lp-phone-card">
+          <span><ProductArt kind={item.art} /></span><b>{item.price}</b><em className={item.soon ? "soon" : undefined}>{item.when}</em>
+        </div>)}
+      </div>
+      <div className="lp-phone-tabs"><span className="on"><LayoutGrid size={14} />Carts</span><span><HistoryIcon size={14} />History</span><span><Settings size={14} />Settings</span></div>
+    </div>
+  </div>;
+}
+
+export function Landing({ demo, busy, problem, onStart: start }: Props) {
+  const [startedFromPricing, setStartedFromPricing] = useState(false);
+  function onStart() {
+    setStartedFromPricing(false);
+    start();
+  }
+  const startLabel = busy ? "Opening…" : demo ? "Open local dashboard" : "Continue with Google";
+  return <div className="lp">
+    <a href="#lp-main" className="skip">Skip to content</a>
+    <Nav demo={demo} busy={busy} onStart={onStart} />
+
+    <main id="lp-main">
+      <section className="lp-hero" aria-labelledby="lp-title">
+        <div className="lp-hero-bg" aria-hidden="true" />
+        <FloatCard item={mockItems[0]} className="f1" />
+        <FloatCard item={mockItems[1]} className="f2" />
+        <FloatCard item={mockItems[2]} className="f3" />
+        <FloatCard item={mockItems[3]} className="f4" />
+        <div className="lp-hero-copy">
+          <button type="button" className="lp-chip" onClick={() => scrollTo("stores")}>
+            <span className="lp-chip-marks">{storeIds.map(store => <StoreMark key={store} store={store} />)}</span>
+            <span className="lp-chip-long">Works with Amazon, Flipkart, Myntra, Nykaa &amp; any store you track</span>
+            <span className="lp-chip-short">Works with any store you shop</span>
+          </button>
+          <h1 id="lp-title">Every cart you’ve filled, <strong>finally</strong> <span className="lp-underline">in one place.</span></h1>
+          <p>Cartfolio keeps track of what’s sitting in your carts across every store you shop: photos, prices, quantities and when each item is expected to arrive.</p>
+          <div className="lp-cta-row">
+            <button className="button primary lp-cta lp-shine" disabled={busy} onClick={onStart}>{startLabel} <ArrowRight size={18} /></button>
+            <button type="button" className="button outline lp-cta-alt" onClick={() => scrollTo("how")}>See how it works</button>
+          </div>
+          {problem && !startedFromPricing && <p className="notice error" role="alert"><CircleAlert size={17} />{problem}</p>}
+          <ul className="lp-checks">
+            <li><Check size={15} strokeWidth={2.6} />No store passwords</li>
+            <li><Check size={15} strokeWidth={2.6} />Read-only capture</li>
+            <li><Check size={15} strokeWidth={2.6} />Pause or delete anytime</li>
+          </ul>
+        </div>
+        <div className="lp-showcase"><DashboardMock /></div>
+      </section>
+
+      <section className="lp-stores" id="stores" aria-label="Supported stores">
+        <p>Your carts from</p>
+        <ul>{storeIds.map(store => <li key={store}><StoreMark store={store} /><span>{stores[store].name}</span></li>)}</ul>
+      </section>
+
+      <section className="lp-section" id="features" aria-labelledby="features-title">
+        <header className="lp-head">
+          <span className="lp-eyebrow">Features</span>
+          <h2 id="features-title">Everything in your carts, <strong>at a glance.</strong></h2>
+          <p>Stop reopening store after store to remember what you saved. Cartfolio gives every cart one clean, searchable home.</p>
+        </header>
+        <div className="lp-bento" onPointerMove={spotlight}>
+          <article className="lp-cell lp-spot">
+            <span className="lp-num">{"{01}"}</span>
+            <div className="lp-cell-copy"><LayoutGrid className="lp-cell-icon" size={22} />
+              <h3>One view for every cart</h3><p>Products grouped by store with photos, variants, quantities and the last price Cartfolio saw.</p></div>
+            <div className="lp-art lp-art-stores">
+              {([["amazon", 4, "₹11,537", ["headphones", "mug", "watch"]], ["myntra", 3, "₹6,297", ["sneaker", "shirt", "tote"]],
+                ["flipkart", 1, "₹2,299", ["lamp"]]] as [StoreId, number, string, ArtKind[]][]).map(([store, count, total, arts], index) =>
+                <div className="lp-store-card" style={{ "--i": index } as React.CSSProperties} key={store}>
+                  <StoreMark store={store} /><span><strong>{stores[store].name}</strong><small>{count} {count === 1 ? "item" : "items"} · {total}</small></span>
+                  <span className="lp-store-thumbs">{arts.map(art => <i key={art}><ProductArt kind={art} /></i>)}</span>
+                </div>)}
+            </div>
+          </article>
+          <article className="lp-cell lp-spot">
+            <span className="lp-num">{"{02}"}</span>
+            <div className="lp-cell-copy"><CalendarDays className="lp-cell-icon" size={22} />
+              <h3>Delivery dates, side by side</h3><p>See when each item is expected, sort by soonest delivery, and spot what’s arriving this week.</p></div>
+            <div className="lp-art lp-art-week">
+              {[["Thu", "21", ""], ["Fri", "22", "sneaker"], ["Sat", "23", "headphones"], ["Sun", "24", ""], ["Mon", "25", "lamp"], ["Tue", "26", "lipstick"], ["Wed", "27", ""]].map(([day, date, art], index) =>
+                <div className={"lp-day" + (index === 1 ? " on" : "")} key={day}><small>{day}</small><b>{date}</b>
+                  {art ? <i><ProductArt kind={art as ArtKind} /></i> : <i className="empty" />}</div>)}
+              <div className="lp-week-tip"><CalendarDays size={13} />2 items arrive by Saturday</div>
+            </div>
+          </article>
+          <article className="lp-cell lp-spot">
+            <span className="lp-num">{"{03}"}</span>
+            <div className="lp-cell-copy"><HistoryIcon className="lp-cell-icon" size={22} />
+              <h3>A history of every change</h3><p>Additions, removals and quantity changes are recorded by day, so you always know what moved.</p></div>
+            <div className="lp-art lp-art-history">
+              {[["added", Plus, "Added", "Wireless ANC Headphones", "8:41 pm"], ["quantity", ShoppingBag, "Qty 1 → 2", "Linen Relaxed Shirt", "6:12 pm"],
+                ["removed", Minus, "Removed", "Canvas Tote Bag", "Yesterday"]].map(([kind, Icon, label, name, time]) => {
+                const I = Icon as typeof Plus;
+                return <div className="lp-event" key={name as string}><span className={"event-icon " + kind}><I size={14} /></span>
+                  <span><strong>{name as string}</strong><small>{label as string}</small></span><time>{time as string}</time></div>;
+              })}
+            </div>
+          </article>
+          <article className="lp-cell lp-spot">
+            <span className="lp-num">{"{04}"}</span>
+            <div className="lp-cell-copy"><Puzzle className="lp-cell-icon" size={22} />
+              <h3>A quiet Chrome extension</h3><p>Turn on the stores you want. It reads your cart as you shop and never touches checkout.</p></div>
+            <div className="lp-art lp-art-popup">
+              <div className="lp-popup">
+                <div className="lp-popup-head"><span className="lp-mock-brand"><span><ShoppingBag size={11} /></span>cartfolio<b>.</b></span>
+                  <em><i />Paired</em></div>
+                {storeIds.map((store, index) => <div className="lp-popup-row" key={store}><StoreMark store={store} />
+                  <span>{stores[store].name}<small>{index === 3 ? "Paused" : "Syncing"}</small></span>
+                  <i className={"lp-toggle" + (index === 3 ? "" : " on")} /></div>)}
+              </div>
+            </div>
+          </article>
+          <article className="lp-cell lp-spot">
+            <span className="lp-num">{"{05}"}</span>
+            <div className="lp-cell-copy"><Search className="lp-cell-icon" size={22} />
+              <h3>Find anything in seconds</h3><p>Search by product, variant or store. Sort by price or delivery, and switch between grid and list.</p></div>
+            <div className="lp-art lp-art-search">
+              <div className="lp-search"><Search size={15} /><span>linen<i /></span><kbd>2 results</kbd></div>
+              <div className="lp-search-tools"><span>Soonest delivery <ChevronDown size={13} /></span>
+                <span className="lp-seg"><b><LayoutGrid size={13} /></b><i><List size={13} /></i></span></div>
+              <div className="lp-search-results">
+                <div><i><ProductArt kind="shirt" /></i><span>Linen Relaxed Shirt<small>Myntra · ₹1,499</small></span><em className="soon">Tomorrow</em></div>
+                <div><i><ProductArt kind="tote" /></i><span>Linen Tote Bag<small>Amazon India · ₹799</small></span><em>26 Nov</em></div>
+              </div>
+            </div>
+          </article>
+          <article className="lp-cell lp-spot" id="privacy">
+            <span className="lp-num">{"{06}"}</span>
+            <div className="lp-cell-copy"><ShieldCheck className="lp-cell-icon" size={22} />
+              <h3>Private by design</h3><p>No retailer passwords, no payment details. Pause any store, disconnect Chrome, or delete everything in one step.</p></div>
+            <div className="lp-art lp-art-shield">
+              <div className="lp-orbit" />
+              <span className="lp-shield"><ShieldCheck size={34} strokeWidth={1.6} /></span>
+              <span className="lp-tag t1"><KeyRound size={13} />No passwords</span>
+              <span className="lp-tag t2"><MousePointerClick size={13} />Read-only</span>
+              <span className="lp-tag t3"><Pause size={13} />Pause per store</span>
+              <span className="lp-tag t4"><Trash2 size={13} />Delete in one step</span>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <section className="lp-section" id="how" aria-labelledby="how-title">
+        <header className="lp-head">
+          <span className="lp-eyebrow">How it works</span>
+          <h2 id="how-title">Set up once. <strong>Check anytime.</strong></h2>
+          <p>Three short steps on your computer, then your carts follow you everywhere.</p>
+        </header>
+        <ol className="lp-steps" onPointerMove={spotlight}>
+          <li className="lp-step lp-spot">
+            <div className="lp-step-art"><div className="lp-ext"><Puzzle size={18} /><span>Cartfolio</span><b>Add to Chrome</b></div></div>
+            <span className="lp-step-num">1</span><h3>Install the extension</h3>
+            <p>Add Cartfolio to desktop Chrome and sign in to your dashboard.</p>
+          </li>
+          <li className="lp-step lp-spot">
+            <div className="lp-step-art"><div className="lp-code">{"7F3A9C21".split("").map((char, index) => <span key={index}>{char}</span>)}</div>
+              <small className="lp-code-note"><Link2 size={12} />Pairing code</small></div>
+            <span className="lp-step-num">2</span><h3>Pair with a code</h3>
+            <p>Enter the 8-character code from the extension and pick your stores.</p>
+          </li>
+          <li className="lp-step lp-spot">
+            <div className="lp-step-art"><div className="lp-toast"><span><RefreshCw size={14} /></span><div><strong>Amazon India synced</strong><small>Headphones added · just now</small></div></div></div>
+            <span className="lp-step-num">3</span><h3>Shop as usual</h3>
+            <p>Add things to your cart like you always do. Cartfolio keeps up in the background.</p>
+          </li>
+        </ol>
+      </section>
+
+      <section className="lp-section lp-mobile" aria-labelledby="mobile-title">
+        <div className="lp-mobile-copy">
+          <span className="lp-eyebrow">On your phone</span>
+          <h2 id="mobile-title">Your carts, <strong>in your pocket.</strong></h2>
+          <p>Capture happens in Chrome on your computer. Checking happens wherever you are: on the sofa, at work, or deciding what to order next.</p>
+          <ul>
+            <li><Smartphone size={18} /><span><strong>Built for small screens</strong>Swipe between stores, tap any item for details.</span></li>
+            <li><CalendarDays size={18} /><span><strong>Know what’s coming</strong>Your next delivery sits right at the top.</span></li>
+            <li><HistoryIcon size={18} /><span><strong>Always current</strong>Refreshes on its own while you have it open.</span></li>
+          </ul>
+        </div>
+        <div className="lp-mobile-art"><div className="lp-mobile-glow" /><PhoneMock /></div>
+      </section>
+
+      <PricingSection demo={demo} busy={busy} problem={startedFromPricing ? problem : ""}
+        onStart={() => { setStartedFromPricing(true); start(); }} />
+
+      <section className="lp-section lp-faq" id="faq" aria-labelledby="faq-title">
+        <header className="lp-head">
+          <span className="lp-eyebrow">FAQ</span>
+          <h2 id="faq-title">Questions? <strong>Answers.</strong></h2>
+        </header>
+        <Faq demo={demo} busy={busy} onStart={onStart} />
+      </section>
+    </main>
+
+    <footer className="lp-footer">
+      <div className="lp-footer-cta">
+        <p className="lp-footer-kicker"><span className="lp-chip-marks">{storeIds.map(store => <StoreMark key={store} store={store} />)}</span>Four stores. One dashboard.</p>
+        <h2>Your carts, finally in one place.</h2>
+        <button className="lp-pill" disabled={busy} onClick={onStart}>{demo ? "Open dashboard" : "Get started"}<span><ArrowUpRight size={17} /></span></button>
+      </div>
+      <div className="lp-footer-grid">
+        <div className="lp-footer-brand"><Brand />
+          <p>See what’s in your Amazon India, Flipkart, Myntra and Nykaa carts, and when it’s expected to arrive.</p>
+          <small>© 2026 Cartfolio. All rights reserved.</small></div>
+        <nav aria-label="Product"><h3>Product</h3><a href="#features">Features</a><a href="#how">How it works</a><a href="#pricing">Pricing</a><a href="#faq">FAQ</a></nav>
+        <nav aria-label="Stores"><h3>Stores</h3>{storeIds.map(store => <a key={store} href="#stores">{stores[store].name}</a>)}</nav>
+        <nav aria-label="Legal"><h3>Company</h3><a href="/privacy">Privacy policy</a><a href="#privacy">Your data</a></nav>
+      </div>
+      <p className="lp-wordmark" aria-hidden="true">cartfolio</p>
+    </footer>
+  </div>;
+}
