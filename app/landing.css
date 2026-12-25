@@ -143,9 +143,10 @@
   background: var(--surface-sunken); color: var(--muted); font-size: .6875rem; font-weight: 600; white-space: nowrap; }
 .lp em.soon { background: var(--green-tint); color: var(--green-ink); }
 .lp-float.f1 { top: 120px; left: max(16px, calc(50% - 700px)); transform: rotate(-7deg); }
-.lp-float.f2 { top: 410px; left: max(40px, calc(50% - 640px)); transform: rotate(5deg); width: 190px; }
+.lp-float.f2 .lp-float-art, .lp-float.f4 .lp-float-art { height: 124px; }
+.lp-float.f2 { top: 396px; left: max(40px, calc(50% - 640px)); transform: rotate(5deg); width: 190px; }
 .lp-float.f3 { top: 110px; right: max(16px, calc(50% - 700px)); transform: rotate(6deg); }
-.lp-float.f4 { top: 400px; right: max(40px, calc(50% - 640px)); transform: rotate(-4deg); width: 190px; }
+.lp-float.f4 { top: 392px; right: max(40px, calc(50% - 640px)); transform: rotate(-4deg); width: 190px; }
 @media (prefers-reduced-motion: no-preference) {
   .lp-float { animation: lp-bob 7s ease-in-out infinite; }
   .lp-float.f2, .lp-float.f4 { animation-duration: 8.5s; animation-delay: -2s; }
