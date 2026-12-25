@@ -203,7 +203,7 @@ async function handle(request: Request, context: Context) {
     if (error instanceof repo.HttpError) return json({ error: error.message }, error.status, error.retryAfter);
     if (error instanceof z.ZodError) return json({ error: "Invalid request values." }, 400);
     console.error(JSON.stringify({ event: "request_failed", route: path, code: String((error as { code?: string }).code ?? "unknown") }));
-    return json({ error: "Cartfolio is temporarily unavailable. Try again." }, 503);
+    return json({ error: "Cartzz is temporarily unavailable. Try again." }, 503);
   }
 }
 

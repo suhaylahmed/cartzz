@@ -2,9 +2,9 @@ import { ShoppingBag } from "lucide-react";
 import { storeLogoForUrl } from "@/lib/cart";
 
 export function Brand() {
-  return <a className="brand" href="/" aria-label="Cartfolio home">
+  return <a className="brand" href="/" aria-label="Cartzz home">
     <span className="brand-icon"><ShoppingBag size={19} strokeWidth={1.75} aria-hidden="true" /></span>
-    <span>cartfolio<span className="brand-period">.</span></span>
+    <span>cartzz<span className="brand-period">.</span></span>
   </a>;
 }
 

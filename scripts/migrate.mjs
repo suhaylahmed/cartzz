@@ -25,7 +25,7 @@ try {
     await db.query("insert into cartfolio.schema_migrations (name) values ($1)", [name]);
   }
   await db.query("commit");
-  console.log(`Cartfolio schema is up to date (${pending.length} migrations applied).`);
+  console.log(`Cartzz schema is up to date (${pending.length} migrations applied).`);
 } finally {
   await db.end();
 }

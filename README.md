@@ -1,20 +1,22 @@
-# Cartfolio
+# Cartzz
 
-Cartfolio helps shoppers decide whether to buy what’s already in their carts. Its Chrome extension syncs items from enabled retailers into one dashboard. **Find better deals** checks the exact item and variant, shows comparable offers, and includes delivery in the total when the retailer provides a charge.
+Cartzz helps shoppers decide whether to buy what’s already in their carts. Its Chrome extension syncs items from enabled retailers into one dashboard. **Find better deals** checks the exact item and variant, shows comparable offers, and includes delivery in the total when the retailer provides a charge.
 
 ## ForgeHacks December 2026
 
 **Track** · Open Innovation
 
-A lower price can mean a different size, a refurbished item, or a delivery fee that wipes out the difference. Cartfolio starts with the item already in the shopper’s cart. The shopper can check the same product, compare similar options, or look for second-hand listings. Each result shows the retailer, what matched, the price and delivery details available, and when the page was checked.
+[Open the live Cartzz dashboard](https://web-production-05a278d7.up.railway.app/)
 
-### How Cartfolio uses AI
+A lower price can mean a different size, a refurbished item, or a delivery fee that wipes out the difference. Cartzz starts with the item already in the shopper’s cart. The shopper can check the same product, compare similar options, or look for second-hand listings. Each result shows the retailer, what matched, the price and delivery details available, and when the page was checked.
+
+### How Cartzz uses AI
 
 1. The extension captures the product name, selected variant, observed price, and retailer link. The Next.js dashboard sends the selected item to the Python comparison service.
 2. The model identifies the product and its variant, plans searches, proposes alternatives in Similar mode, and extracts candidate details from public listings.
 3. The service checks those details against the retailer’s page. Missing or contradictory evidence affects whether a listing is shown as confirmed and eligible for a recommendation. The dashboard ranks eligible prices using the item price and any stated delivery charge.
 
-The extension reads enabled carts from the shopper’s browser. Cartfolio leaves ordering and payment with the retailer.
+The extension reads enabled carts from the shopper’s browser. Cartzz leaves ordering and payment with the retailer.
 
 ### Try the comparison locally
 
@@ -31,7 +33,7 @@ Open `test-results/forgehacks/deals-panel.png` to see the sample outcome. A ₹7
 
 ### Changes since the pre-event baseline
 
-Cartfolio builds on an existing cart dashboard, extension, and early comparison agent from [December 11, 2026](https://github.com/suhaylahmed/cartfolio/commit/7cca8c6341c10e40ddf17328feda676ca0ef3755). This submission snapshot expands the three comparison modes and the checks for product identity, variant, stock, condition, and delivery. It also includes a reproducible 192-case synthetic benchmark, broader storefront coverage, and a Railway deployment setup. These changes describe the difference between the two snapshots. The submission’s event-work disclosure should identify which of them landed during ForgeHacks.
+Cartzz builds on an existing cart dashboard, extension, and early comparison agent from [December 11, 2026](https://github.com/suhaylahmed/cartzz/commit/7cca8c6341c10e40ddf17328feda676ca0ef3755). This submission snapshot expands the three comparison modes and the checks for product identity, variant, stock, condition, and delivery. It also includes a reproducible 192-case synthetic benchmark, broader storefront coverage, and a Railway deployment setup. These changes describe the difference between the two snapshots. The submission’s event-work disclosure should identify which of them landed during ForgeHacks.
 
 The benchmark tests decisions on controlled fixtures. Live retailer coverage, delivery costs, and availability depend on the region and what each store exposes.
 
@@ -98,13 +100,13 @@ A store's search page is visited before the web-search results and still works w
 **Saved lists.** **Save** on any result adds it to a named list. Lists appear under **Saved** in the sidebar and keep a snapshot of the title, store, price, condition, variant and link from when it was saved. Saving the same listing again refreshes its snapshot. Lists are per account (up to 25 lists of 100 items), and **Delete cart data** removes them. Apply `supabase/migrations/002_saved_lists.sql` after `001_cartfolio.sql` in each Supabase project; the local pilot applies both automatically.
 
 
-Cartfolio brings Myntra, Flipkart, Amazon India, and Nykaa carts into a signed-in web dashboard. It shows each item’s photo, variant, quantity, last observed INR price, and retailer-provided expected delivery date or date range. A separate history records observed additions, removals, and quantity changes.
+Cartzz brings Myntra, Flipkart, Amazon India, and Nykaa carts into a signed-in web dashboard. It shows each item’s photo, variant, quantity, last observed INR price, and retailer-provided expected delivery date or date range. A separate history records observed additions, removals, and quantity changes.
 
 Search by product, variant, or retailer. Sort products within each retailer by price or soonest delivery, switch between grid and list views, and open a product’s details from its photo or delivery estimate.
 
 ## Test a retailer in your Chrome profile
 
-The India storefront pilot includes Adidas, Nike, Reebok, and PUMA. Supported stores turn on after pairing. Open a retailer's bag to sync existing items. Cartfolio also updates after **Add to Bag** or **Add to Cart** and when you edit the bag. The Reebok reader uses the bag step on its shared ABFRL host.
+The India storefront pilot includes Adidas, Nike, Reebok, and PUMA. Supported stores turn on after pairing. Open a retailer's bag to sync existing items. Cartzz also updates after **Add to Bag** or **Add to Cart** and when you edit the bag. The Reebok reader uses the bag step on its shared ABFRL host.
 
 Install Node.js 24 or newer and open a terminal in this folder.
 
@@ -115,27 +117,27 @@ npm run demo
 ```
 
 1. Open [the dashboard](http://127.0.0.1:3000) in desktop Chrome or Brave.
-2. In `chrome://extensions` or `brave://extensions`, click **Reload** on the previously loaded Cartfolio extension. For a first installation, enable **Developer mode**, select **Load unpacked**, and choose `extension-dist/demo`.
-3. Open **Cartfolio** from Chrome’s Extensions menu. Select **Pair Chrome** if needed and enter the code on the pairing page. Supported stores are turned on automatically, and previously paused stores keep their settings. Approve Chrome's updated access if the browser requests it.
-4. Refresh an open Amazon.in tab. Use **Add to cart** on a search result without opening its product page. Switch to Cartfolio to see the add; an open dashboard tab updates without a reload. Try a second product, then open Amazon’s cart to confirm all lines and quantities, including any items already there before capture was enabled.
+2. In `chrome://extensions` or `brave://extensions`, click **Reload** on the previously loaded Cartzz extension. For a first installation, enable **Developer mode**, select **Load unpacked**, and choose `extension-dist/demo`.
+3. Open **Cartzz** from Chrome’s Extensions menu. Select **Pair Chrome** if needed and enter the code on the pairing page. Supported stores are turned on automatically, and previously paused stores keep their settings. Approve Chrome's updated access if the browser requests it.
+4. Refresh an open Amazon.in tab. Use **Add to cart** on a search result without opening its product page. Switch to Cartzz to see the add; an open dashboard tab updates without a reload. Try a second product, then open Amazon’s cart to confirm all lines and quantities, including any items already there before capture was enabled.
 5. To test Nykaa, use **Add to Bag** on Nykaa. The dashboard updates from a background read of the shopping bag. Opening the bag also syncs existing items, quantity changes, and removals.
 
-The dashboard starts empty and stores observations locally in Postgres through PGlite under the ignored `.demo-data` directory. Amazon India and Flipkart can sync a confirmed add from the product or results page. Cartfolio can also read the retailer’s cart in a temporary background tab after an add. Flipkart gets up to two follow-up reads to catch delayed updates, and a cart the shopper opens takes priority over background checks. Flipkart's cart page renders only after an animation frame, which Chrome never runs in a background tab. A small page-world script (`extension/reader-shim.ts`, registered for `/viewcart` only) runs those callbacks on a timer while the tab is hidden, so the background read can see the cart. Cart entries with no observed delivery estimate say **Estimate unavailable**. Relative promises such as “Tomorrow” are recorded as calendar dates in India time at capture.
+The dashboard starts empty and stores observations locally in Postgres through PGlite under the ignored `.demo-data` directory. Amazon India and Flipkart can sync a confirmed add from the product or results page. Cartzz can also read the retailer’s cart in a temporary background tab after an add. Flipkart gets up to two follow-up reads to catch delayed updates, and a cart the shopper opens takes priority over background checks. Flipkart's cart page renders only after an animation frame, which Chrome never runs in a background tab. A small page-world script (`extension/reader-shim.ts`, registered for `/viewcart` only) runs those callbacks on a timer while the tab is hidden, so the background read can see the cart. Cart entries with no observed delivery estimate say **Estimate unavailable**. Relative promises such as “Tomorrow” are recorded as calendar dates in India time at capture.
 
-Amazon Canada is included under the Amazon switch. When Amazon is **Partially enabled** after an update, turn it on and allow access to the additional Amazon storefronts. Each storefront keeps its own cart, currency, and history. Local carts and saved lists from an earlier device are available here if its local database was transferred or they were saved to a hosted Cartfolio account. You can also open the current carts on the retailer sites to import them into this dashboard.
+Amazon Canada is included under the Amazon switch. When Amazon is **Partially enabled** after an update, turn it on and allow access to the additional Amazon storefronts. Each storefront keeps its own cart, currency, and history. Local carts and saved lists from an earlier device are available here if its local database was transferred or they were saved to a hosted Cartzz account. You can also open the current carts on the retailer sites to import them into this dashboard.
 
-Use **Sync enabled carts** in the extension to refresh retailers you already track. When a store shows **Waiting for the first cart read** or **Open the cart to refresh**, open the cart while signed in to that retailer and set a delivery location if the store requires one. Cartfolio keeps your last confirmed cart when a shop requires verification or the cart page is incomplete.
+Use **Sync enabled carts** in the extension to refresh retailers you already track. When a store shows **Waiting for the first cart read** or **Open the cart to refresh**, open the cart while signed in to that retailer and set a delivery location if the store requires one. Cartzz keeps your last confirmed cart when a shop requires verification or the cart page is incomplete.
 
 The sidebar uses official brand assets from [Amazon India](https://www.amazon.in/favicon.ico), [Flipkart](https://www.flipkart.com/favicon.ico), and the published app listings for [Myntra](https://play.google.com/store/apps/details?id=com.myntra.android) and [Nykaa](https://play.google.com/store/apps/details?id=com.fsn.nykaa). Product photos use allowlisted retailer image URLs and load without a dashboard referrer.
 
 ## Google sign-in
 
-Cartfolio talks to Google directly, so sign-in works with the local database and needs no Supabase project.
+Cartzz talks to Google directly, so sign-in works with the local database and needs no Supabase project.
 
 1. In [Google Auth Platform](https://console.cloud.google.com/auth/overview), choose or create a project and fill in the app name and support email. Choose **External** as the audience.
 2. Under **Clients**, create a client of type **Web application**. Add `http://127.0.0.1:3000/api/auth/google/callback` as an authorized redirect URI. For a hosted site, also add its HTTPS origin followed by `/api/auth/google/callback`. The address must match exactly: `localhost` and `127.0.0.1` count as different addresses.
 3. Put the client ID and secret in the ignored `.env.local` as `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. On a hosted site, also set `CARTFOLIO_SESSION_SECRET` to at least 32 random characters. Changing that secret signs everyone out.
-4. Under **Audience**, an app in **Testing** only lets in the test users listed there. Select **Publish app** to let anyone with a Google account sign in. Google enables that button once **Branding** has a public home page and privacy policy link, so the site must be hosted first. Cartfolio asks only for the account identifier and email.
+4. Under **Audience**, an app in **Testing** only lets in the test users listed there. Select **Publish app** to let anyone with a Google account sign in. Google enables that button once **Branding** has a public home page and privacy policy link, so the site must be hosted first. Cartzz asks only for the account identifier and email.
 
 **Continue with Google** appears once both values are set, and the local admin form moves behind **Use the admin account instead**. Each Google account has its own carts and paired Chrome profile, separate from the admin account. A session lasts 30 days.
 
@@ -143,9 +145,9 @@ Run `npm run test:google` to check the whole flow in a browser against a stand-i
 
 ## Other stores (web stores)
 
-**Popular stores** includes regional storefronts such as Nike, PUMA, IKEA, Adidas, Reebok, Best Buy, Costco, eBay, and SHEIN, plus additional Amazon markets. Walmart and Target have their own entries with regional cart links in the main store list. Cartfolio stores each market's cart and currency separately. A retailer's selected country, sign-in, and delivery location determine which cart the site will show.
+**Popular stores** includes regional storefronts such as Nike, PUMA, IKEA, Adidas, Reebok, Best Buy, Costco, eBay, and SHEIN, plus additional Amazon markets. Walmart and Target have their own entries with regional cart links in the main store list. Cartzz stores each market's cart and currency separately. A retailer's selected country, sign-in, and delivery location determine which cart the site will show.
 
-Besides the dedicated readers above, Cartfolio can follow the cart on almost any shopping site. Each site is a *web store* with the id `web:<registrable domain>` (for example `web:ajio.com` or `web:plainstore.co.uk`).
+Besides the dedicated readers above, Cartzz can follow the cart on almost any shopping site. Each site is a *web store* with the id `web:<registrable domain>` (for example `web:ajio.com` or `web:plainstore.co.uk`).
 
 - **Adding a new shop.** The extension asks for HTTPS site access at installation so it can offer **Track this store** on an unfamiliar shop's page. It checks shopping cues locally. Cart sync starts after you select **Track this store**. Choosing **Not now** hides that shop's prompt for 30 days. Turn off **New-store prompts** in the extension to stop the invitations. An account can track up to 120 additional web storefronts.
 - **How the cart is read**, first match wins:

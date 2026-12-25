@@ -273,19 +273,19 @@ VENDORS = re.compile(r"\b(gemini|openai|google|gpt|ai studio|vertex|anthropic|cl
 
 
 def public_message(text, keep=False):
-    """What the dashboard may show: Cartfolio's own words, never the name of a model or search provider."""
+    """What the dashboard may show: Cartzz's own words, never the name of a model or search provider."""
     if not VENDORS.search(text or ""):
         return text
     lowered = text.lower()
     if "credits" in lowered or "billing" in lowered:
-        return "Cartfolio’s AI account is out of credits, so it can’t read store pages. Add credits, then try again."
+        return "Cartzz’s AI account is out of credits, so it can’t read store pages. Add credits, then try again."
     if "rate limit" in lowered or "quota" in lowered:
-        return "Cartfolio is handling a lot of price checks right now. Try again in a minute."
+        return "Cartzz is handling a lot of price checks right now. Try again in a minute."
     if "in time" in lowered or "timed out" in lowered:
-        return "Cartfolio’s price agent took too long. Try again."
+        return "Cartzz’s price agent took too long. Try again."
     if any(word in lowered for word in ("denied", "unavailable", "api key", "model", "billing", "permission")):
-        return "Cartfolio’s price agent is unavailable right now. Try again later."
-    return "Cartfolio couldn’t read this page." if keep else "Cartfolio couldn’t finish this price check. Try again."
+        return "Cartzz’s price agent is unavailable right now. Try again later."
+    return "Cartzz couldn’t read this page." if keep else "Cartzz couldn’t finish this price check. Try again."
 
 
 class GeminiAccessError(Stop):
@@ -1785,7 +1785,7 @@ class LiveRun:
                 self.named.update(self.product["required"] | self.product["preferred"])
             self.emit({"type": "plan", "query": self.user_query, "edited": True})
             return {"query": self.user_query, "model": self.user_query, "attributes": [], "title": title}
-        step = self.step("running", "Cartfolio is identifying the product", kind="search")
+        step = self.step("running", "Cartzz is identifying the product", kind="search")
         naming = None
         if self.mode == "similar":  # Asked beside the plan, so it adds no waiting.
             naming = asyncio.create_task(self.name_alternatives(gemini, title))
@@ -1797,7 +1797,7 @@ class LiveRun:
             try:
                 raw = await gemini.plan(title)
             except GeminiAccessError as error:
-                self.step("failed", "Cartfolio couldn’t start the price check", kind="search", step_id=step, detail=str(error))
+                self.step("failed", "Cartzz couldn’t start the price check", kind="search", step_id=step, detail=str(error))
                 raise
             except Stop:
                 raw = {}
@@ -1870,7 +1870,7 @@ class LiveRun:
         query = self.query = plan["query"]
         cart_url = clean_url(self.item.get("url")) if self.mode == "exact" and not self.user_query else None
         hint = store_hints(plan.get("product_type") or plan.get("title") or query, self.currency)
-        search = self.step("running", f"Cartfolio is searching the web for “{query}”", kind="search")
+        search = self.step("running", f"Cartzz is searching the web for “{query}”", kind="search")
         resale = (stores.resale_sites(self.currency, " ".join(filter(None, (plan.get("product_type"), self.product_type, query))))
                   if self.mode == "used" else [])
         needs = ""
@@ -1927,7 +1927,7 @@ class LiveRun:
         if cart_url:
             candidates.append(cart_url)
         candidates += [url for url in resolved if url]
-        self.step("done", f"Cartfolio found {len(sources)} sources", kind="search", step_id=search,
+        self.step("done", f"Cartzz found {len(sources)} sources", kind="search", step_id=search,
                   detail=f"{len(queries)} searches")
 
         chosen = {}
@@ -2279,7 +2279,7 @@ class LiveRun:
             self.step("blocked", f"{resale} didn’t let the agent read this page", kind="page", url=url, step_id=step,
                       detail="It needs a sign-in or blocks automated visits. Use its link under More places to look")
             return
-        detail = ("Skipped. The store allows Cartfolio, but its bot protection still answered with a challenge. "
+        detail = ("Skipped. The store allows Cartzz, but its bot protection still answered with a challenge. "
                   f"Ask the store to allowlist the {permissions.AGENT_USER_AGENT} user agent or this server's IP address"
                   if permitted_store(url) else "Skipped. The agent doesn't solve CAPTCHAs or challenges")
         self.step("blocked", f"{host} blocked automated access", kind="page", url=url, step_id=step, detail=detail)
@@ -2354,7 +2354,7 @@ class LiveRun:
         if host in BLOCKED_HOSTS:
             BLOCKED_HOSTS.entries.pop(host, None)  # The store refused one page but serves others.
         self.checked += 1
-        self.step("running", f"Cartfolio is reading the price on {host}", kind="page", url=final, step_id=step)
+        self.step("running", f"Cartzz is reading the price on {host}", kind="page", url=final, step_id=step)
         await self.extract_queue.put((final, evidence, via, step))
 
     async def browser_session(self):

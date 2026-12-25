@@ -3,7 +3,7 @@ import { absoluteUrl, amounts, hash, imageSource, rendered, textOf, tidy, visibl
 import { deliveryIn, quantityIn, testIds, unitPriceFrom } from "./recipe";
 
 /**
- * Reads a cart page Cartfolio has no recipe for. A cart line is the smallest block around a product photo
+ * Reads a cart page Cartzz has no recipe for. A cart line is the smallest block around a product photo
  * that also holds a price, a product name and a quantity. Lines repeat with the same structure, so the
  * largest group of alike blocks wins. Recommendation strips, wishlists and saved-for-later lists are skipped.
  */

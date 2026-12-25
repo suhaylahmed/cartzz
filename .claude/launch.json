@@ -2,7 +2,7 @@
   "version": "0.0.1",
   "configurations": [
     {
-      "name": "cartfolio-demo",
+      "name": "cartzz-demo",
       "runtimeExecutable": "node",
       "runtimeArgs": ["scripts/demo.mjs"],
       "port": 3000,

@@ -1,4 +1,4 @@
-// Live check of the stores Cartfolio added for direct cart reading. It drives the real sites in a visible Chromium
+// Live check of the stores Cartzz added for direct cart reading. It drives the real sites in a visible Chromium
 // window with the extension loaded: search, open a product, use the store's own add button on a guest cart, open
 // the cart page, then reads what reached the dashboard. Nothing is bought, no account or location is entered, and
 // a site that shows bot protection is reported as blocked rather than worked around.
@@ -188,7 +188,7 @@ try {
       await snap("4-cart");
       await writeFile(resolve(out, id.replace(/[:.]/g, "_") + "-cart.html"), await shop.content().catch(() => ""));
       if (!(await cart(id))?.items.length && id.startsWith("web:")) {
-        // Show what Cartfolio's own cart reader sees on this page.
+        // Show what Cartzz's own cart reader sees on this page.
         await shop.addScriptTag({ content: readerBundle }).catch(() => {});
         result.reader = await shop.evaluate(currency => globalThis.__cf?.run(currency), entry?.currency ?? "INR").catch(error => ({ error: error.message }));
         note("reader on this page: " + JSON.stringify({ reading: result.reader?.reading, rows: result.reader?.rows, rowInfo: result.reader?.rowInfo?.map(row => ({ text: row.text?.slice(0, 120), qty: row.qty, price: row.price })) }).slice(0, 700));

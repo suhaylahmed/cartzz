@@ -15,7 +15,7 @@ export const cultureCircleCart = "/shop#cartfolio-cart";
 export const desertcartCart = "/#cartfolio-cart";
 export const storeId = z.enum(storeIds);
 export type StoreId = z.infer<typeof storeId>;
-/** Any cart Cartfolio can hold: a store with a dedicated adapter, or a web store read by the generic engine. */
+/** Any cart Cartzz can hold: a store with a dedicated adapter, or a web store read by the generic engine. */
 export type CartStore = StoreId | WebStoreId;
 export const webStore = z.custom<WebStoreId>(value => isWebStore(value));
 export const cartStore = z.union([storeId, webStore]);

@@ -188,17 +188,17 @@ def store_name(item):
 
 def grounded_activity(item):
     title = product_title(item)
-    yield line("progress", message="Cartfolio is searching the web for current listings in India for " + title + ".")
+    yield line("progress", message="Cartzz is searching the web for current listings in India for " + title + ".")
     try:
         with httpx.Client(follow_redirects=False) as client:
             result, queries = Providers(Budget(23, 8), client).grounded_prices(title, store_name(item))
         for query in queries:
             yield line("progress", message="Search query: " + query)
         for source in result["sources"]:
-            yield line("progress", message="Cartfolio found a source: " + source["title"], url=source["url"])
+            yield line("progress", message="Cartzz found a source: " + source["title"], url=source["url"])
         yield line("result", result={"status": "grounded", "offers": [], "grounded": result})
     except AgentError:
-        yield line("error", message="Cartfolio couldn’t confirm a price from the web. Try again.")
+        yield line("error", message="Cartzz couldn’t confirm a price from the web. Try again.")
 
 
 def stream(item, merchants):

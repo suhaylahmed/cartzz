@@ -647,5 +647,5 @@ class PublicMessageTest(unittest.TestCase):
                      "Google Search is unavailable for this Gemini project.", "OpenAI returned HTTP 500."):
             message = public_message(text)
             self.assertNotRegex(message, r"(?i)gemini|openai|google")
-            self.assertIn("Cartfolio", message)
+            self.assertIn("Cartzz", message)
         self.assertEqual(public_message("amazon.in took too long"), "amazon.in took too long")

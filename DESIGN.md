@@ -1,5 +1,5 @@
 ---
-name: Cartfolio
+name: Cartzz
 description: A product-first workspace for browsing shopping carts and checking their delivery estimates.
 colors:
   paper: "#f7f8fa"
@@ -46,7 +46,7 @@ components:
     rounded: "{rounded.panel}"
 ---
 
-# Cartfolio
+# Cartzz
 
 ## Overview
 
@@ -74,4 +74,4 @@ A product photo or delivery control opens a keyboard-accessible details panel. T
 
 Primary buttons use a vertical blue gradient, a `#045ede` edge, a subtle top highlight, white labels, and a 10 px radius. The rounded profile and blue endpoints come from the supplied sign-up screenshot. The center is darker to improve white-label contrast. Use this style for Open cart, pairing, and the popup’s retailer actions and dashboard link. Secondary buttons use the same shape with white surfaces and a neutral border.
 
-The public Dropmax homepage provided the reference for the Inter typography, near-black text, white surfaces, lime `#aef51a` brand accent, and bright blue calls to action. Cartfolio applies those choices to retailer navigation, the product workspace, and its own bag mark. [Dropmax homepage](https://dropmax.io/)
+The public Dropmax homepage provided the reference for the Inter typography, near-black text, white surfaces, lime `#aef51a` brand accent, and bright blue calls to action. Cartzz applies those choices to retailer navigation, the product workspace, and its own bag mark. [Dropmax homepage](https://dropmax.io/)

@@ -186,7 +186,7 @@ def parse_offers(html, url, merchant):
 
 def compare_steps(item, providers, fetcher, merchants):
     original = " ".join(filter(None, (item["name"], item.get("variant"))))
-    yield "Cartfolio is identifying the exact product and variant."
+    yield "Cartzz is identifying the exact product and variant."
     try:
         target = identities(providers, [original])[0]
     except AgentError:

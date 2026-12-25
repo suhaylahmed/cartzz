@@ -5,7 +5,7 @@ import "./app.css";
 import "./landing.css";
 
 export const metadata: Metadata = {
-  title: "Cartfolio — Shopping carts",
+  title: "Cartzz — Shopping carts",
   description: "Your shopping carts, delivery estimates, and cart history in one place."
 };
 

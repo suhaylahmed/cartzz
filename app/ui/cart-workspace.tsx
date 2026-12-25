@@ -425,7 +425,7 @@ export function CartWorkspace({ carts, adding = [], filter, paired, busy, savedL
     </div>}
     {totalUnits > 0 && needle && <p className="result-count" role="status"><AnimatedNumber value={matchCount} /> {matchCount === 1 ? "matching product" : "matching products"}</p>}
     {!paired && scoped.length > 0 && <div className="notice setup"><Monitor size={21} />
-      <div><strong>Connect Chrome to resume syncing</strong><p>Pair your desktop Chrome profile in the Cartfolio extension.</p></div>
+      <div><strong>Connect Chrome to resume syncing</strong><p>Pair your desktop Chrome profile in the Cartzz extension.</p></div>
       <button className="button primary" onClick={onConnect}>Pairing steps <ArrowRight size={16} /></button>
     </div>}
     {storesWithResults.length ? <div ref={storeList} className={"store-list" + (accordion ? " store-list-accordion" : "")}>
@@ -439,10 +439,10 @@ export function CartWorkspace({ carts, adding = [], filter, paired, busy, savedL
       : <section className="empty-state cart-empty">
         {scoped.length ? <Search size={32} strokeWidth={1.4} /> : <ShoppingBag size={32} strokeWidth={1.4} />}
         <h2>{scoped.length ? "No matching products" : tracking ? "No cart items synced yet" :
-          paired ? "Choose a retailer to start" : "Bring your carts into Cartfolio"}</h2>
+          paired ? "Choose a retailer to start" : "Bring your carts into Cartzz"}</h2>
         <p>{scoped.length ? "Try a different product, variant, or retailer name."
           : tracking ? "Open a cart on an enabled retailer’s site to sync its current items."
-          : paired ? "Open Cartfolio in Chrome or Brave and enable a retailer to sync its cart."
+          : paired ? "Open Cartzz in Chrome or Brave and enable a retailer to sync its cart."
             : "Pair the extension in desktop Chrome to start syncing supported retailers."}</p>
         {scoped.length ? <button className="button outline" onClick={() => { setQuery(""); search.current?.focus(); }}>Clear search</button>
           : !paired && <button className="button primary" onClick={onConnect}>See pairing steps <ArrowRight size={17} /></button>}

@@ -29,7 +29,7 @@ function paint(next: View) {
   el("pair-intro").hidden = !!next.pairing;
   el("discovery-setting").hidden = demo || !next.webAvailable;
   el("discovery-toggle").textContent = next.discoveryEnabled ? "Turn off" : "Turn on";
-  el("discovery-text").textContent = next.discoveryEnabled ? "Cartfolio asks on the store’s page." : "New-store prompts are off.";
+  el("discovery-text").textContent = next.discoveryEnabled ? "Cartzz asks on the store’s page." : "New-store prompts are off.";
   const code = el("code");
   code.dataset.code = next.pairing?.code ?? "";
   code.replaceChildren(...(next.pairing?.code ?? "").split("").map(char => {
@@ -318,7 +318,7 @@ el("copy").addEventListener("click", async () => {
 // Unpacked popup assets can update on disk before Chrome reloads the manifest.
 // Upgrade the installed demo in place.
 if (__LOCAL_PILOT__ && chrome.runtime.getManifest().version !== __CARTFOLIO_VERSION__) {
-  status.textContent = "Updating Cartfolio…";
+  status.textContent = "Updating Cartzz…";
   chrome.runtime.reload();
 } else {
   void act(() => send({ type: "refresh" }));

@@ -31,7 +31,7 @@ let writes: Promise<unknown> = startup;
 let synchronization: Promise<void> | undefined;
 let followUp: Promise<void> | undefined;
 let fullRequested = false;
-const offlineNotice = "Sync is offline. Cartfolio will retry saved changes.";
+const offlineNotice = "Sync is offline. Cartzz will retry saved changes.";
 // Store settings are re-read from the server at most this often when only uploading captured changes.
 const stateFreshness = 5 * 60_000;
 // A tab that just used an add or quantity control may report that change even after the shopper switches tabs.
@@ -244,7 +244,7 @@ async function openCartReader(store: ReaderStore) {
 
 /**
  * The page a background reader opens. A web store uses the cart page last read in this profile, then its
- * recipe's or catalog's cart. With none known, Cartfolio waits for the shopper to open the cart once.
+ * recipe's or catalog's cart. With none known, Cartzz waits for the shopper to open the cart once.
  */
 async function readerCartUrl(store: ReaderStore) {
   if (!isWebStore(store)) return cartUrl(store);
@@ -406,7 +406,7 @@ async function api<T>(path: string, token?: string, payload?: object): Promise<T
     credentials: "omit", headers, cache: "no-store", signal: AbortSignal.timeout(10000)
   });
   const data = await response.json();
-  if (!response.ok) throw new ApiError(response.status, data.error || "Cartfolio is unavailable.");
+  if (!response.ok) throw new ApiError(response.status, data.error || "Cartzz is unavailable.");
   return data as T;
 }
 
@@ -1022,7 +1022,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       })
       : fromPopup ? popup(message) : null;
   if (!response) return;
-  void response.then(reply, error => reply({ error: error instanceof Error ? error.message : "Cartfolio is unavailable." }));
+  void response.then(reply, error => reply({ error: error instanceof Error ? error.message : "Cartzz is unavailable." }));
   return true;
 });
 chrome.permissions.onAdded.addListener(() => void syncScripts().catch(() => {}));
@@ -1038,7 +1038,7 @@ chrome.tabs.onActivated.addListener(({ tabId }) => {
   void chrome.tabs.get(tabId).then(async tab => {
     const store = openCartStore(tab.url, true);
     if (store) { await scanOpenCart(tab, store); return; }
-    // When the shopper jumps back to Cartfolio, finish sampling the cart they were just looking at.
+    // When the shopper jumps back to Cartzz, finish sampling the cart they were just looking at.
     if (!tab.url || new URL(tab.url).origin !== origin) return;
     const recent = recentCartTabs.get(tab.windowId);
     recentCartTabs.delete(tab.windowId);
@@ -1061,7 +1061,7 @@ chrome.tabs.onUpdated.addListener((_id, change, tab) => {
   const store = openCartStore(tab.url);
   if (store) void scanOpenCart(tab, store).catch(() => {});
 });
-const rebuiltNotice = "Cartfolio was rebuilt. Reload it on chrome://extensions to use the new version.";
+const rebuiltNotice = "Cartzz was rebuilt. Reload it on chrome://extensions to use the new version.";
 /**
  * A local pilot is loaded unpacked from extension-dist, and Chrome keeps running the old code after a
  * rebuild until someone reloads it on chrome://extensions. Unpacked files are read from disk, so a

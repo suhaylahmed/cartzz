@@ -300,7 +300,7 @@ function ModeRun({ item, request, mode, hidden, lists, onSaved, onCount, onTry, 
   let headline: string;
   if (phase === "running") headline = "";
   else if (phase === "failed") headline = failure?.message ?? unavailable;
-  else headline = `${summary?.partial ? "Partial results · " : ""}Cartfolio checked ${checked} ${checked === 1 ? "page" : "pages"} · ${summary?.found ?? 0} ${
+  else headline = `${summary?.partial ? "Partial results · " : ""}Cartzz checked ${checked} ${checked === 1 ? "page" : "pages"} · ${summary?.found ?? 0} ${
     summary?.found === 1 ? "result" : "results"}`;
 
   function search(event: FormEvent) {
@@ -325,7 +325,7 @@ function ModeRun({ item, request, mode, hidden, lists, onSaved, onCount, onTry, 
       await onSaved();
       return null;
     } catch {
-      return "Couldn’t reach Cartfolio. Check your connection.";
+      return "Couldn’t reach Cartzz. Check your connection.";
     }
   }
 

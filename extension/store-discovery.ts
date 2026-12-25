@@ -96,11 +96,11 @@ function showPrompt(store: string, domain: string, name: string) {
     .accept:hover { background:#0752b6 }
     .status:not(:empty) { margin-top:8px; color:#952d1c; font-size:12px }
   </style>
-  <section role="region" aria-label="Cartfolio store invitation">
+  <section role="region" aria-label="Cartzz store invitation">
     <header><span class="mark" aria-hidden="true">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
         stroke-linecap="round" stroke-linejoin="round"><path d="M5 8h14l1 13H4L5 8Z"/><path d="M9 10V6a3 3 0 0 1 6 0v4"/></svg>
-    </span> Cartfolio</header>
+    </span> Cartzz</header>
     <h2></h2><p class="domain"></p>
     <p>See this store’s cart items, prices and available delivery estimates in your dashboard.</p>
     <div class="actions"><button type="button" class="later">Not now</button>
@@ -124,7 +124,7 @@ function showPrompt(store: string, domain: string, name: string) {
       host.remove();
     } catch {
       if (!track) { host.remove(); return; }
-      status.textContent = "Cartfolio couldn’t turn on tracking. Try again in a moment.";
+      status.textContent = "Cartzz couldn’t turn on tracking. Try again in a moment.";
       later.disabled = accept.disabled = false;
     }
   };

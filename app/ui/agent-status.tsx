@@ -25,7 +25,7 @@ function pathOf(url: string) {
   } catch { return ""; }
 }
 
-/** Prefer bundled artwork when the page belongs to one of Cartfolio's stores. */
+/** Prefer bundled artwork when the page belongs to one of Cartzz's stores. */
 function SiteIcon({ url, size = 14 }: { url: string; size?: number }) {
   const [failed, setFailed] = useState(false);
   const logo = storeLogoForUrl(url);
@@ -68,13 +68,13 @@ export function AgentStatus({ steps, phase, headline, seconds, expanded, onToggl
     ? [...running].reverse().find(step => step.url) ?? [...steps].reverse().find(step => step.url)
     : undefined;
   const parallel = running.filter(step => step.kind === "page").length - (page?.status === "running" ? 1 : 0);
-  const label = phase === "running" ? (current ? current.label : "Cartfolio is starting the price check") : headline;
+  const label = phase === "running" ? (current ? current.label : "Cartzz is starting the price check") : headline;
   const list = useRef<HTMLOListElement>(null);
   useEffect(() => {
     if (list.current && phase === "running") list.current.scrollTop = list.current.scrollHeight;
   }, [steps, phase, expanded]);
 
-  return <section className={"agent-status " + phase} aria-label="Cartfolio activity">
+  return <section className={"agent-status " + phase} aria-label="Cartzz activity">
     <button type="button" className="agent-head" aria-expanded={expanded} aria-controls={id} onClick={onToggle}
       title={expanded ? "Hide steps" : "Show steps"}>
       <ShoppingBag size={15} strokeWidth={1.75} className="agent-logo" aria-hidden="true" />
@@ -110,7 +110,7 @@ export function AgentStatus({ steps, phase, headline, seconds, expanded, onToggl
           </li>)}
           {!steps.length && <li className="agent-step running">
             <span className="agent-step-icon"><span className="trace-spinner" /></span>
-            <span className="agent-step-copy"><TextShimmer className="agent-step-label">Connecting to Cartfolio</TextShimmer></span>
+            <span className="agent-step-copy"><TextShimmer className="agent-step-label">Connecting to Cartzz</TextShimmer></span>
           </li>}
         </ol>
       </div>

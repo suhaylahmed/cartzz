@@ -32,7 +32,7 @@ class RequestError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
 
-const unavailable = "Cartfolio is temporarily unavailable. Try again.";
+const unavailable = "Cartzz is temporarily unavailable. Try again.";
 
 async function api<T>(path: string, body?: object): Promise<T> {
   let response: Response;
@@ -40,7 +40,7 @@ async function api<T>(path: string, body?: object): Promise<T> {
     response = await fetch("/api/" + path, body ? {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
     } : { cache: "no-store" });
-  } catch { throw new RequestError(0, "Can’t reach Cartfolio. Check your connection."); }
+  } catch { throw new RequestError(0, "Can’t reach Cartzz. Check your connection."); }
   // A gateway or proxy error page is not JSON. Report it as an outage rather than a parse error.
   const data = await response.json().catch(() => null) as (T & { error?: string }) | null;
   if (!response.ok || !data) throw new RequestError(response.status, data?.error || unavailable);
@@ -89,7 +89,7 @@ function WelcomePreview({ pairing }: { pairing: boolean }) {
       <h2 id="preview-title">{pairing ? "After you pair Chrome" : "Keep your carts in sight"}</h2>
       <p>See your products, last observed prices, and delivery estimates together.</p>
     </div>
-    <ul className="preview-retailers" aria-label="Cartfolio retailers">{coreStoreIds.map(store =>
+    <ul className="preview-retailers" aria-label="Cartzz retailers">{coreStoreIds.map(store =>
       <li key={store}><StoreMark store={store} /><span>{retailerName(store)}</span></li>)}</ul>
     <div className="preview-sync"><Monitor size={20} /><span>Choose which stores to sync in the Chrome extension.</span></div>
   </section>;
@@ -99,7 +99,7 @@ function HistoryTimeline({ history, failed, carts }: { history: HistoryPage | nu
   if (!history) return <p className="empty-state compact" role="status">{failed ? "History unavailable." : "Loading history…"}</p>;
   if (!history.entries.length) return <div className="empty-state cart-empty">
     <HistoryIcon size={32} strokeWidth={1.5} /><h2>No cart changes yet</h2>
-    <p>Additions, removals, and quantity changes appear here as Cartfolio observes them.</p>
+    <p>Additions, removals, and quantity changes appear here as Cartzz observes them.</p>
   </div>;
   const days = new Map<string, History[]>();
   const knownLinks = new Map<string, string>();
@@ -319,7 +319,7 @@ export default function Dashboard({ pairId }: { pairId?: string }) {
 
   const status = problem ? <p className="notice error" role="alert"><CircleAlert size={17} />{problem}</p>
     : offline && data ? <p className="notice error" role="status"><CircleAlert size={17} />
-      Can’t reach Cartfolio right now. Showing your last synced carts and retrying.</p> : null;
+      Can’t reach Cartzz right now. Showing your last synced carts and retrying.</p> : null;
 
   const nextPath = pairId ? "/pair/" + pairId : "/";
   const googleFirst = auth.google || (!auth.admin && !auth.demo);
@@ -355,12 +355,12 @@ export default function Dashboard({ pairId }: { pairId?: string }) {
     <div className="welcome-page"><main className="welcome" id="main">
       <div className="welcome-copy">
         {data === null && !pairId && <div className="welcome-eyebrow"><span>4 stores</span>Amazon · Flipkart · Myntra · Nykaa</div>}
-        {data === undefined ? <><h1>Cartfolio</h1><p role="status">Loading your dashboard…</p></>
+        {data === undefined ? <><h1>Cartzz</h1><p role="status">Loading your dashboard…</p></>
           : pairId && data ? <>
             <h1>{approved ? "Chrome is paired." : "Pair your Chrome profile."}</h1>
             {approved ? <><p>Supported stores are on. Open a store’s cart to sync its items.</p>
               <a href="/" className="button primary">Open dashboard <ArrowRight size={17} /></a></>
-              : <><p>Enter the eight-character code shown in the Cartfolio extension. {data.device && "This will disconnect your current profile."}</p>
+              : <><p>Enter the eight-character code shown in the Cartzz extension. {data.device && "This will disconnect your current profile."}</p>
                 <form onSubmit={event => {
                   event.preventDefault();
                   void act(async () => { await api("device/approve", { id: pairId, code }); setApproved(true); });
@@ -372,7 +372,7 @@ export default function Dashboard({ pairId }: { pairId?: string }) {
           </> : <>
             <h1>{pairId ? "Sign in to pair Chrome." : "All your carts, together."}</h1>
             <p>{pairId ? "Once you’re signed in, enter the code shown in the extension."
-              : "Add products as you shop. Come back to Cartfolio to see what’s in each cart and when it’s expected to arrive."}</p>
+              : "Add products as you shop. Come back to Cartzz to see what’s in each cart and when it’s expected to arrive."}</p>
             {googleFirst && <GoogleButton busy={busy} onClick={signInGoogle} />}
             {auth.demo && !googleFirst && !auth.admin && <button className="button primary" disabled={busy} onClick={signIn}>
               {busy ? "Opening…" : "Open local dashboard"} <ArrowRight size={17} /></button>}
@@ -381,7 +381,7 @@ export default function Dashboard({ pairId }: { pairId?: string }) {
             {!pairId && <ul className="welcome-points">
               <li><Check size={14} strokeWidth={3} aria-hidden="true" />Every cart in one view, grouped by store</li>
               <li><Check size={14} strokeWidth={3} aria-hidden="true" />Prices and expected delivery dates at a glance</li>
-              <li><Check size={14} strokeWidth={3} aria-hidden="true" />Read-only. Cartfolio never asks for store passwords</li>
+              <li><Check size={14} strokeWidth={3} aria-hidden="true" />Read-only. Cartzz never asks for store passwords</li>
             </ul>}
           </>}
         {status}
@@ -442,7 +442,7 @@ export default function Dashboard({ pairId }: { pairId?: string }) {
       <div className="app-column">
         <header className="app-header">
           <div className="app-header-brand"><Brand /></div>
-          <div className="app-crumb"><span>Cartfolio</span><ChevronRight size={14} aria-hidden="true" /><strong>{pageTitle}</strong></div>
+          <div className="app-crumb"><span>Cartzz</span><ChevronRight size={14} aria-hidden="true" /><strong>{pageTitle}</strong></div>
           <div className="topbar-tools">
             {auth.demo && <span className="local-tag">Local testing</span>}
             <button className={data.device ? "button outline connection" : "button primary"} onClick={() => changeView("settings")}><Monitor size={17} />
@@ -491,7 +491,7 @@ export default function Dashboard({ pairId }: { pairId?: string }) {
               <span className="settings-icon"><Monitor size={21} /></span>
               <div><h2>Chrome profile</h2>
                 {data.device ? <p>Paired {timestamp.format(new Date(data.device.pairedAt))} IST. Pairing a new profile replaces this connection.</p>
-                  : <ol><li>{auth.demo ? "Load the Cartfolio local extension in desktop Chrome." : "Install the Cartfolio extension in desktop Chrome."}</li>
+                  : <ol><li>{auth.demo ? "Load the Cartzz local extension in desktop Chrome." : "Install the Cartzz extension in desktop Chrome."}</li>
                     <li>Open the extension and choose Pair Chrome.</li><li>Enter the displayed code on the page that opens.</li></ol>}</div>
               {data.device && <button className="button outline" disabled={busy} onClick={() => setConfirm("disconnect")}>Disconnect Chrome</button>}
               {confirm === "disconnect" && <div className="notice confirmation" role="group" aria-label="Confirm disconnect">

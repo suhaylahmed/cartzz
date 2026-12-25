@@ -8,7 +8,7 @@ const origin = new URL(process.env.CARTFOLIO_ORIGIN || "http://127.0.0.1:3093").
 assert.match(origin, /^http:\/\/(?:127\.0\.0\.1|localhost):\d+$/);
 const retailer = "https://www.flipkart.com";
 const myntra = "https://www.myntra.com";
-const myntraShirtPath = "/Tshirts/Cartfolio+Test/Test-Shirt/123456/buy";
+const myntraShirtPath = "/Tshirts/Cartzz+Test/Test-Shirt/123456/buy";
 const source = process.env.CARTFOLIO_EXTENSION_DIR;
 assert(source, "Set CARTFOLIO_EXTENSION_DIR to the extension built for the isolated loopback server.");
 const loaded = await mkdtemp(resolve(tmpdir(), "cartfolio-flipkart-"));
@@ -160,7 +160,7 @@ function myntraPage(path) {
   const isBag = path === "/checkout/cart";
   return `<!doctype html><meta charset="utf-8"><body>${isBag
     ? '<div id="mountRoot"><div id="appContent"></div></div><button id="loading">Toggle loading</button><button id="unknown">Hide quantity</button>'
-    : '<h1 class="pdp-title">Cartfolio</h1><h2 class="pdp-name">Test shirt</h2><span class="pdp-price"><strong>₹799</strong></span>' +
+    : '<h1 class="pdp-title">Cartzz</h1><h2 class="pdp-name">Test shirt</h2><span class="pdp-price"><strong>₹799</strong></span>' +
       '<a class="desktop-cart" href="/checkout/cart"><span class="desktop-badge"></span> Bag</a>' +
       (path.endsWith("/buy") ? '<button class="size-buttons-size-button-selected"><span class="size-buttons-unified-size">L</span></button>' : "") +
       '<button class="pdp-add-to-wishlist" aria-pressed="false">Wishlist</button>' +
@@ -179,7 +179,7 @@ function myntraPage(path) {
       showBagCount();
       function render() {
         const rows = Object.entries(items).map(([size, qty]) =>
-          '<article class="itemContainer-base-item"><span class="itemContainer-base-brand">Cartfolio</span>' +
+          '<article class="itemContainer-base-item"><span class="itemContainer-base-brand">Cartzz</span>' +
           '<a class="itemContainer-base-itemLink" href="' + productLink + '?mini=true&amp;skuId=789&amp;sellerPartnerId=42">Test shirt</a>' +
           '<div data-testid="cart-item-size" class="itemComponentsRevamp-base-size"><span data-testid="cart-item-size-value">Size: ' + size + '</span></div>' +
           '<div data-testid="cart-item-qty" class="itemComponentsRevamp-base-quantity"><span data-testid="cart-item-qty-value">Qty: ' + qty + '</span></div>' +
@@ -506,7 +506,7 @@ try {
   await shop.getByRole("button", { name: "Add to Bag" }).click();
   const productAdd = await until(async () => (await readCart("myntra")).items.find(item => item.variant === "Size L"),
     "confirmed Myntra product-page add even when the background bag is unavailable");
-  assert.equal(productAdd.name, "Cartfolio Test shirt");
+  assert.equal(productAdd.name, "Cartzz Test shirt");
   assert.equal(productAdd.pricePaise, 79900);
   assert.equal(productAdd.quantity, 1);
   assert.equal((await readCart("myntra")).items.length, 3);
@@ -523,7 +523,7 @@ try {
   await wishButton.click();
   const wish = await until(async () => (await readCart("myntra")).wishlisted.find(item => item.key === "style:123456"),
     "confirmed Myntra wishlist entry");
-  assert.equal(wish.name, "Cartfolio Test shirt");
+  assert.equal(wish.name, "Cartzz Test shirt");
   assert.equal(wish.pricePaise, 79900);
   assert.equal((await readCart("myntra")).items.length, 3);
   await web.bringToFront();

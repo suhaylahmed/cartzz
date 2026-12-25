@@ -81,7 +81,7 @@ function line(key: unknown, name: unknown, variant: string | null, quantity: unk
   };
 }
 
-/** Maps a platform's cart JSON to Cartfolio lines, or null when the JSON is not that platform's cart. */
+/** Maps a platform's cart JSON to Cartzz lines, or null when the JSON is not that platform's cart. */
 export function mapPlatformCart(platform: Platform, json: unknown, origin: string, fallback: PriceCurrency): Item[] | null {
   if (platform === "shopify") {
     const cart = record(json);

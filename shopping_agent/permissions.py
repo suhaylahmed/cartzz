@@ -1,4 +1,4 @@
-"""Stores whose owners gave Cartfolio written permission for automated price checks.
+"""Stores whose owners gave Cartzz written permission for automated price checks.
 
 The registry is a JSON file named by CARTFOLIO_STORE_PERMISSIONS_FILE (see store_permissions.example.json). For a store
 listed there, the price agent:

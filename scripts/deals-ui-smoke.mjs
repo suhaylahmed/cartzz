@@ -31,7 +31,7 @@ const agent = createServer(async (req, res) => {
   const send = event => res.write(JSON.stringify(event) + "\n");
   const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
   send({ type: "plan", query: "Acme Phone X 256 GB Navy", edited: false, identity: "Acme · Phone X · Navy · 256 GB", kind: "model" });
-  send({ type: "step", id: "s1", status: "done", kind: "search", label: "Cartfolio found 9 sources", detail: "4 searches" });
+  send({ type: "step", id: "s1", status: "done", kind: "search", label: "Cartzz found 9 sources", detail: "4 searches" });
   await pause(300);
   if (input.mode === "used") { // A search that finds nothing.
     send({ type: "done", checked: 6, found: 0, cachedAt: new Date(Date.now() - 4 * 60_000).toISOString() });

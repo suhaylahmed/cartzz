@@ -8,7 +8,7 @@ import { defaultWebStores, webPermissionPatterns } from "../lib/web-stores.ts";
 const production = process.argv.includes("--production");
 const fixtures = process.argv.includes("--fixtures");
 const localPilot = !production && !fixtures;
-const version = "0.7.3";
+const version = "0.7.4";
 if (production && fixtures) throw new Error("Select either production or fixtures.");
 const origin = new URL(process.env.CARTFOLIO_ORIGIN || "http://127.0.0.1:3000");
 if (origin.pathname !== "/" || origin.search || origin.hash || origin.username || origin.password) {
@@ -26,9 +26,9 @@ const storePermissions = fixtures ? [] : [...new Set([
 ])];
 const manifest = {
   manifest_version: 3, version, minimum_chrome_version: "120", incognito: "not_allowed",
-  name: production ? "Cartfolio" : fixtures ? "Cartfolio Fixtures" : "Cartfolio",
+  name: fixtures ? "Cartzz Fixtures" : "Cartzz",
   description: "View your shopping carts, cart history and retailer delivery estimates in one dashboard.",
-  action: { default_popup: "popup.html", default_icon: "icon.png" },
+  action: { default_title: "Cartzz", default_popup: "popup.html", default_icon: "icon.png" },
   icons: { 16: "icon-16.png", 48: "icon-48.png", 128: "icon.png" },
   background: { service_worker: "worker.js", type: "module" },
   permissions: ["storage", "scripting", "alarms"],

@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 /**
- * A "web store" is any shop Cartfolio has no hand-built adapter for. It is identified by its registrable
+ * A "web store" is any shop Cartzz has no hand-built adapter for. It is identified by its registrable
  * domain (`web:ajio.com`), read by the generic engine or a declarative recipe, and stored like any other cart.
  */
 export type WebStoreId = `web:${string}`;

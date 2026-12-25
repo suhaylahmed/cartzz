@@ -26,12 +26,12 @@ const mockItems: MockItem[] = [
 ];
 
 const faqs = [
-  { q: "Which stores does Cartfolio support?",
-    a: "Supported stores including Amazon, Flipkart, AJIO, Walmart and Target turn on when you pair Chrome. On unfamiliar shops, Cartfolio can show a Track this store prompt on the page. You can pause stores or turn off these prompts in the extension." },
-  { q: "Do I need to give Cartfolio my store passwords?",
-    a: "No. Cartfolio never asks for retailer credentials. The extension reads the cart page you already see in your own signed-in browser. It doesn't place orders or change your cart." },
+  { q: "Which stores does Cartzz support?",
+    a: "Supported stores including Amazon, Flipkart, AJIO, Walmart and Target turn on when you pair Chrome. On unfamiliar shops, Cartzz can show a Track this store prompt on the page. You can pause stores or turn off these prompts in the extension." },
+  { q: "Do I need to give Cartzz my store passwords?",
+    a: "No. Cartzz never asks for retailer credentials. The extension reads the cart page you already see in your own signed-in browser. It doesn't place orders or change your cart." },
   { q: "Where do delivery dates come from?",
-    a: "From the retailer. When a store shows an expected delivery date or range for an item, Cartfolio saves it with that item. If the store shows nothing, you'll see “Estimate unavailable” instead of a guess." },
+    a: "From the retailer. When a store shows an expected delivery date or range for an item, Cartzz saves it with that item. If the store shows nothing, you'll see “Estimate unavailable” instead of a guess." },
   { q: "Can I use it on my phone?",
     a: "Yes. Carts are captured in desktop Chrome, and the dashboard works on any phone, tablet or computer once you sign in." },
   { q: "How do I pause or delete my data?",
@@ -131,10 +131,10 @@ function FloatCard({ item, className }: { item: MockItem; className: string }) {
 
 function DashboardMock() {
   return <div className="lp-browser" aria-hidden="true">
-    <div className="lp-browser-bar"><i /><i /><i /><span>cartfolio.app</span></div>
+    <div className="lp-browser-bar"><i /><i /><i /><span>Cartzz dashboard</span></div>
     <div className="lp-mock">
       <aside className="lp-mock-side">
-        <div className="lp-mock-brand"><span><ShoppingBag size={13} /></span>cartfolio<b>.</b></div>
+        <div className="lp-mock-brand"><span><ShoppingBag size={13} /></span>cartzz<b>.</b></div>
         <p className="lp-mock-nav on"><LayoutGrid size={13} />All carts</p>
         <p className="lp-mock-nav"><HistoryIcon size={13} />History</p>
         <p className="lp-mock-nav"><Settings size={13} />Settings</p>
@@ -178,7 +178,7 @@ function PhoneMock() {
   return <div className="lp-phone" aria-hidden="true">
     <div className="lp-phone-screen">
       <div className="lp-phone-notch" />
-      <div className="lp-phone-top"><span className="lp-mock-brand"><span><ShoppingBag size={11} /></span>cartfolio<b>.</b></span></div>
+      <div className="lp-phone-top"><span className="lp-mock-brand"><span><ShoppingBag size={11} /></span>cartzz<b>.</b></span></div>
       <div className="lp-phone-chips">{storeIds.map(store => <span key={store}><StoreMark store={store} /></span>)}</div>
       <p className="lp-phone-h">Shopping carts</p>
       <div className="lp-phone-next"><CalendarDays size={14} /><span><small>Next expected delivery</small>Court Classic Sneakers<em>Tomorrow · Myntra</em></span></div>
@@ -226,7 +226,7 @@ export function Landing({ demo, admin, google, adminEmail, busy, problem, onStar
             <span className="lp-chip-short">Works with any store you shop</span>
           </button>
           <h1 id="lp-title">Every cart you’ve filled, <strong>finally</strong> <span className="lp-underline">in one place.</span></h1>
-          <p>Cartfolio keeps track of what’s sitting in your carts across every store you shop: photos, prices, quantities and when each item is expected to arrive.</p>
+          <p>Cartzz keeps track of what’s sitting in your carts across every store you shop: photos, prices, quantities and when each item is expected to arrive.</p>
           <div className="lp-cta-row">
             {googleFirst && <GoogleButton busy={busy} onClick={onGoogle} />}
             {demoFirst && !admin && <button className="button primary lp-cta lp-shine" disabled={busy} onClick={openLocal}>
@@ -255,13 +255,13 @@ export function Landing({ demo, admin, google, adminEmail, busy, problem, onStar
         <header className="lp-head">
           <span className="lp-eyebrow">Features</span>
           <h2 id="features-title">Everything in your carts, <strong>at a glance.</strong></h2>
-          <p>Stop reopening store after store to remember what you saved. Cartfolio gives every cart one clean, searchable home.</p>
+          <p>Stop reopening store after store to remember what you saved. Cartzz gives every cart one clean, searchable home.</p>
         </header>
         <div className="lp-bento" onPointerMove={spotlight}>
           <article className="lp-cell lp-spot">
             <span className="lp-num">{"{01}"}</span>
             <div className="lp-cell-copy"><LayoutGrid className="lp-cell-icon" size={22} />
-              <h3>One view for every cart</h3><p>Products grouped by store with photos, variants, quantities and the last price Cartfolio saw.</p></div>
+              <h3>One view for every cart</h3><p>Products grouped by store with photos, variants, quantities and the last price Cartzz saw.</p></div>
             <div className="lp-art lp-art-stores">
               {([["amazon", 4, "₹11,537", ["headphones", "mug", "watch"]], ["myntra", 3, "₹6,297", ["sneaker", "shirt", "tote"]],
                 ["flipkart", 1, "₹2,299", ["lamp"]]] as [StoreId, number, string, ArtKind[]][]).map(([store, count, total, arts], index) =>
@@ -301,7 +301,7 @@ export function Landing({ demo, admin, google, adminEmail, busy, problem, onStar
               <h3>A quiet Chrome extension</h3><p>Pair Chrome once and supported stores sync as you shop. Pause any store in the extension.</p></div>
             <div className="lp-art lp-art-popup">
               <div className="lp-popup">
-                <div className="lp-popup-head"><span className="lp-mock-brand"><span><ShoppingBag size={11} /></span>cartfolio<b>.</b></span>
+                <div className="lp-popup-head"><span className="lp-mock-brand"><span><ShoppingBag size={11} /></span>cartzz<b>.</b></span>
                   <em><i />Paired</em></div>
                 {storeIds.map((store, index) => <div className="lp-popup-row" key={store}><StoreMark store={store} />
                   <span>{stores[store].name}<small>{index === 3 ? "Paused" : "Syncing"}</small></span>
@@ -347,9 +347,9 @@ export function Landing({ demo, admin, google, adminEmail, busy, problem, onStar
         </header>
         <ol className="lp-steps" onPointerMove={spotlight}>
           <li className="lp-step lp-spot">
-            <div className="lp-step-art"><div className="lp-ext"><Puzzle size={18} /><span>Cartfolio</span><b>Add to Chrome</b></div></div>
+            <div className="lp-step-art"><div className="lp-ext"><Puzzle size={18} /><span>Cartzz</span><b>Add to Chrome</b></div></div>
             <span className="lp-step-num">1</span><h3>Install the extension</h3>
-            <p>Add Cartfolio to desktop Chrome and sign in to your dashboard.</p>
+            <p>Add Cartzz to desktop Chrome and sign in to your dashboard.</p>
           </li>
           <li className="lp-step lp-spot">
             <div className="lp-step-art"><div className="lp-code">{"7F3A9C21".split("").map((char, index) => <span key={index}>{char}</span>)}</div>
@@ -360,7 +360,7 @@ export function Landing({ demo, admin, google, adminEmail, busy, problem, onStar
           <li className="lp-step lp-spot">
             <div className="lp-step-art"><div className="lp-toast"><span><RefreshCw size={14} /></span><div><strong>Amazon India synced</strong><small>Headphones added · just now</small></div></div></div>
             <span className="lp-step-num">3</span><h3>Shop as usual</h3>
-            <p>Add things to your cart like you always do. Cartfolio keeps up in the background.</p>
+            <p>Add things to your cart like you always do. Cartzz keeps up in the background.</p>
           </li>
         </ol>
       </section>
@@ -400,12 +400,12 @@ export function Landing({ demo, admin, google, adminEmail, busy, problem, onStar
       <div className="lp-footer-grid">
         <div className="lp-footer-brand"><Brand />
           <p>See what’s in your Amazon India, Flipkart, Myntra and Nykaa carts, and when it’s expected to arrive.</p>
-          <small>© 2026 Cartfolio. All rights reserved.</small></div>
+          <small>© 2026 Cartzz. All rights reserved.</small></div>
         <nav aria-label="Product"><h3>Product</h3><a href="#features">Features</a><a href="#how">How it works</a><a href="#pricing">Pricing</a><a href="#faq">FAQ</a></nav>
         <nav aria-label="Stores"><h3>Stores</h3>{storeIds.map(store => <a key={store} href="#stores">{stores[store].name}</a>)}</nav>
         <nav aria-label="Legal"><h3>Company</h3><a href="/privacy">Privacy policy</a><a href="#privacy">Your data</a></nav>
       </div>
-      <p className="lp-wordmark" aria-hidden="true">cartfolio</p>
+      <p className="lp-wordmark" aria-hidden="true">cartzz</p>
     </footer>
   </div>;
 }
