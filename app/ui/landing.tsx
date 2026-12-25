@@ -5,7 +5,7 @@ import { ArrowRight, ArrowUpRight, CalendarDays, Check, ChevronDown, CircleAlert
   KeyRound, LayoutGrid, Link2, List, Minus, MousePointerClick, Pause, Plus, Puzzle, RefreshCw, Search, Settings, ShieldCheck,
   ShoppingBag, Smartphone, Trash2 } from "lucide-react";
 import { coreStoreIds as storeIds, stores, type StoreId } from "@/lib/cart";
-import { Brand } from "./brand";
+import { Brand, BrandGlyph, FadedWordmark, Wordmark } from "./brand";
 import { StoreMark } from "./cart-workspace";
 import { type ArtKind, ProductArt } from "./product-art";
 import { AdminLogin } from "./admin-login";
@@ -134,7 +134,7 @@ function DashboardMock() {
     <div className="lp-browser-bar"><i /><i /><i /><span>Cartzz dashboard</span></div>
     <div className="lp-mock">
       <aside className="lp-mock-side">
-        <div className="lp-mock-brand"><span><ShoppingBag size={13} /></span>cartzz<b>.</b></div>
+        <div className="lp-mock-brand"><span><BrandGlyph /></span><Wordmark /></div>
         <p className="lp-mock-nav on"><LayoutGrid size={13} />All carts</p>
         <p className="lp-mock-nav"><HistoryIcon size={13} />History</p>
         <p className="lp-mock-nav"><Settings size={13} />Settings</p>
@@ -178,7 +178,7 @@ function PhoneMock() {
   return <div className="lp-phone" aria-hidden="true">
     <div className="lp-phone-screen">
       <div className="lp-phone-notch" />
-      <div className="lp-phone-top"><span className="lp-mock-brand"><span><ShoppingBag size={11} /></span>cartzz<b>.</b></span></div>
+      <div className="lp-phone-top"><span className="lp-mock-brand"><span><BrandGlyph /></span><Wordmark /></span></div>
       <div className="lp-phone-chips">{storeIds.map(store => <span key={store}><StoreMark store={store} /></span>)}</div>
       <p className="lp-phone-h">Shopping carts</p>
       <div className="lp-phone-next"><CalendarDays size={14} /><span><small>Next expected delivery</small>Court Classic Sneakers<em>Tomorrow · Myntra</em></span></div>
@@ -301,7 +301,7 @@ export function Landing({ demo, admin, google, adminEmail, busy, problem, onStar
               <h3>A quiet Chrome extension</h3><p>Pair Chrome once and supported stores sync as you shop. Pause any store in the extension.</p></div>
             <div className="lp-art lp-art-popup">
               <div className="lp-popup">
-                <div className="lp-popup-head"><span className="lp-mock-brand"><span><ShoppingBag size={11} /></span>cartzz<b>.</b></span>
+                <div className="lp-popup-head"><span className="lp-mock-brand"><span><BrandGlyph /></span><Wordmark /></span>
                   <em><i />Paired</em></div>
                 {storeIds.map((store, index) => <div className="lp-popup-row" key={store}><StoreMark store={store} />
                   <span>{stores[store].name}<small>{index === 3 ? "Paused" : "Syncing"}</small></span>
@@ -405,7 +405,7 @@ export function Landing({ demo, admin, google, adminEmail, busy, problem, onStar
         <nav aria-label="Stores"><h3>Stores</h3>{storeIds.map(store => <a key={store} href="#stores">{stores[store].name}</a>)}</nav>
         <nav aria-label="Legal"><h3>Company</h3><a href="/privacy">Privacy policy</a><a href="#privacy">Your data</a></nav>
       </div>
-      <p className="lp-wordmark" aria-hidden="true">cartzz</p>
+      <FadedWordmark className="lp-wordmark" />
     </footer>
   </div>;
 }

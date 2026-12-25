@@ -7,7 +7,7 @@ import { type Cart, coreStoreIds, type History, type Item, flipkartProductSearch
 import { deliveryLabel } from "@/lib/delivery";
 import { AnimatedNumber } from "@/components/ui/number-flow";
 import { TextShimmer } from "./agent-status";
-import { Brand } from "./brand";
+import { Brand, BrandGlyph } from "./brand";
 import { CartWorkspace, ProductThumbnail, StoreMark, timestamp } from "./cart-workspace";
 import { AdminLogin } from "./admin-login";
 import { GoogleButton } from "./google-button";
@@ -85,7 +85,7 @@ function settled(entry: Adding, carts: Cart[]) {
 function WelcomePreview({ pairing }: { pairing: boolean }) {
   return <section className="welcome-preview" aria-labelledby="preview-title">
     <div className="preview-heading">
-      <span className="preview-icon"><ShoppingBag size={27} strokeWidth={1.6} /></span>
+      <span className="preview-icon"><BrandGlyph size={52} /></span>
       <h2 id="preview-title">{pairing ? "After you pair Chrome" : "Keep your carts in sight"}</h2>
       <p>See your products, last observed prices, and delivery estimates together.</p>
     </div>
@@ -343,7 +343,7 @@ export default function Dashboard({ pairId }: { pairId?: string }) {
   }
 
   if (!pairId && data === undefined) return <div className="splash" role="status">
-    <span className="splash-mark"><ShoppingBag size={26} strokeWidth={1.75} aria-hidden="true" /></span>
+    <span className="splash-mark"><BrandGlyph size={60} /></span>
     <TextShimmer className="splash-text">Loading your carts</TextShimmer>
   </div>;
 

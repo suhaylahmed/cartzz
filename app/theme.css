@@ -6,8 +6,8 @@
   --surface-sunken: #f1f4f8;
   --surface-blue: #f2f6fd;
   /* Text */
-  --ink: #0b0d12;
-  --ink-soft: #2a3241;
+  --ink: #0c1a3d;
+  --ink-soft: #293557;
   --muted: #4c5563;
   --subtle: #6b7584;
   /* Lines */
@@ -20,6 +20,7 @@
   --blue-ink: #164fab;
   --blue-tint: #edf4ff;
   --blue-line: #d2e3ff;
+  /* Lime is an accent: the logo’s wheels, deals and live status. */
   --green: #aef51a;
   --green-ink: #22652c;
   --green-tint: #eef9dc;
@@ -27,9 +28,9 @@
   --amber-ink: #6a4a0c;
   --red-tint: #fdece8;
   --red-ink: #8a2a20;
-  --navy: #13233a;
-  --navy-2: #1c3150;
-  --navy-line: #34496a;
+  --navy: #0c1a3d;
+  --navy-2: #142550;
+  --navy-line: #2b3f70;
   --navy-muted: #c3d4ef;
   /* Shape */
   --radius-control: 10px;
@@ -50,7 +51,7 @@
   --button-fill: linear-gradient(180deg, #2a80ff 0%, #066dff 100%);
   --button-hover: linear-gradient(180deg, #1673f7 0%, #0560e6 100%);
   --button-shadow: inset 0 1px 0 #ffffff40, 0 1px 2px #0544a333, 0 4px 12px -4px #066dff66;
-  --accent-wash: linear-gradient(113deg, #e8f2ff 0%, #f7fbff 49%, #eaf8d5 100%);
+  --accent-wash: linear-gradient(113deg, #e8f2ff 0%, #f7fbff 49%, #eff8e0 100%);
 }
 
 ::selection { color: var(--ink); background: var(--green); }

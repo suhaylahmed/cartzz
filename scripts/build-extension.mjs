@@ -52,10 +52,11 @@ await Promise.all([
   writeFile(resolve(output, "manifest.json"), JSON.stringify(manifest, null, 2)),
   ...["popup.html", "popup.css"].map(file => copyFile("extension/" + file, resolve(output, file))),
   cp("public/retailers", resolve(output, "retailers"), { recursive: true }),
+  copyFile("public/brand/wordmark.svg", resolve(output, "wordmark.svg")),
   copyFile("app/theme.css", resolve(output, "theme.css")),
   copyFile("node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2", resolve(output, "inter-latin-wght-normal.woff2")),
   copyFile("node_modules/@fontsource-variable/inter/LICENSE", resolve(output, "Inter-OFL.txt")),
-  ...[16, 48, 128].map(size => sharp("extension/icon.svg").resize(size).png()
+  ...[16, 48, 128].map(size => sharp(size === 16 ? "extension/icon-16.svg" : "extension/icon.svg").resize(size).png()
     .toFile(resolve(output, size === 128 ? "icon.png" : "icon-" + size + ".png")))
 ]);
 console.log("Extension built at " + output);

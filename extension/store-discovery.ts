@@ -82,7 +82,7 @@ function showPrompt(store: string, domain: string, name: string) {
       color:#151e2e; box-shadow:0 14px 44px #13284933,0 2px 6px #1328491a;
       font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
     header { display:flex; align-items:center; gap:8px; color:#26354b; font-weight:700; }
-    .mark { display:grid; place-items:center; width:26px; height:26px; border-radius:7px; background:#e7f0ff; color:#075fd6; }
+    .mark { display:grid; place-items:center; width:26px; height:26px; border-radius:7px; background:#066dff; }
     h2 { margin:12px 0 3px; font-size:18px; line-height:1.3; letter-spacing:-.02em; overflow-wrap:anywhere }
     p { margin:0; color:#495973; overflow-wrap:anywhere }
     .domain { font-size:12px; margin-bottom:8px }
@@ -98,8 +98,10 @@ function showPrompt(store: string, domain: string, name: string) {
   </style>
   <section role="region" aria-label="Cartzz store invitation">
     <header><span class="mark" aria-hidden="true">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
-        stroke-linecap="round" stroke-linejoin="round"><path d="M5 8h14l1 13H4L5 8Z"/><path d="M9 10V6a3 3 0 0 1 6 0v4"/></svg>
+      <svg width="26" height="26" viewBox="0 0 128 128" fill="#fff"><path opacity=".68" d="M81.37 37.5A9.5 9.5 0 0 1 82.19 44.39L74.65 73.39A9.5 9.5 0 0 1 73.83 75.5H82.46A4.5 4.5 0 0 0 86.82 72.13L94.36 43.13A4.5 4.5 0 0 0 90 37.5Z"/>
+        <path opacity=".38" d="M98.37 37.5A9.5 9.5 0 0 1 99.19 44.39L91.65 73.39A9.5 9.5 0 0 1 90.83 75.5H99.46A4.5 4.5 0 0 0 103.82 72.13L111.36 43.13A4.5 4.5 0 0 0 107 37.5Z"/>
+        <g stroke="#fff" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"><path d="M31 42H73L65.46 71H38.83Z"/><path d="M15 27H21.5Q27 27 28.3 32L38.83 71" fill="none"/></g>
+        <g fill="#aef51a"><circle cx="47" cy="99" r="9"/><circle cx="88" cy="99" r="9"/></g></svg>
     </span> Cartzz</header>
     <h2></h2><p class="domain"></p>
     <p>See this store’s cart items, prices and available delivery estimates in your dashboard.</p>

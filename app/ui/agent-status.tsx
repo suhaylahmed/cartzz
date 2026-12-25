@@ -1,9 +1,10 @@
 "use client";
 
 import { memo, useEffect, useRef, useState, type CSSProperties, type ElementType, type ReactNode } from "react";
-import { ArrowUpRight, Check, ChevronDown, Globe, Minus, Search, ShieldAlert, ShoppingBag, X } from "lucide-react";
+import { ArrowUpRight, Check, ChevronDown, Globe, Minus, Search, ShieldAlert, X } from "lucide-react";
 import { storeLogoForUrl } from "@/lib/cart";
 import type { AgentStep } from "@/lib/comparison";
+import { BrandGlyph } from "./brand";
 
 /** Shimmering status text, adapted from 21st.dev Agent Elements “Text Shimmer”. */
 export const TextShimmer = memo(function TextShimmer({ children, as: Tag = "span", active = true, duration = 1.6, className }: {
@@ -77,7 +78,7 @@ export function AgentStatus({ steps, phase, headline, seconds, expanded, onToggl
   return <section className={"agent-status " + phase} aria-label="Cartzz activity">
     <button type="button" className="agent-head" aria-expanded={expanded} aria-controls={id} onClick={onToggle}
       title={expanded ? "Hide steps" : "Show steps"}>
-      <ShoppingBag size={15} strokeWidth={1.75} className="agent-logo" aria-hidden="true" />
+      <BrandGlyph size={18} mono className="agent-logo" />
       <TextShimmer className="agent-label" active={phase === "running"}>
         <span aria-live={live ? "polite" : "off"}>{label}</span>
       </TextShimmer>
