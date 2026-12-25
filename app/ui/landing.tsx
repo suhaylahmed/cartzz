@@ -52,7 +52,10 @@ function spotlight(event: ReactPointerEvent<HTMLElement>) {
   card.style.setProperty("--my", event.clientY - box.top + "px");
 }
 
-const sections = [["features", "Features"], ["how", "How it works"], ["privacy", "Privacy"], ["pricing", "Pricing"], ["faq", "FAQ"]] as const;
+/** Paid plans are hidden for now. Set to true to bring back the section and its header and footer links. */
+const showPricing: boolean = false;
+const sections = [["features", "Features"], ["how", "How it works"], ["privacy", "Privacy"],
+  ...(showPricing ? [["pricing", "Pricing"] as const] : []), ["faq", "FAQ"]] as const;
 
 /** Full-width header that morphs into a floating capsule on scroll, with a sliding active-section pill. */
 function Nav({ demo, admin, busy, onStart }: { demo: boolean; admin: boolean; busy: boolean; onStart: () => void }) {
@@ -379,8 +382,8 @@ export function Landing({ demo, admin, google, adminEmail, busy, problem, onStar
         <div className="lp-mobile-art"><div className="lp-mobile-glow" /><PhoneMock /></div>
       </section>
 
-      <PricingSection demo={demoFirst} admin={adminFirst} busy={busy} problem={startedFromPricing ? problem : ""}
-        onStart={() => { setStartedFromPricing(true); if (adminFirst) focusAdmin(); else start(); }} />
+      {showPricing && <PricingSection demo={demoFirst} admin={adminFirst} busy={busy} problem={startedFromPricing ? problem : ""}
+        onStart={() => { setStartedFromPricing(true); if (adminFirst) focusAdmin(); else start(); }} />}
 
       <section className="lp-section lp-faq" id="faq" aria-labelledby="faq-title">
         <header className="lp-head">
@@ -401,7 +404,7 @@ export function Landing({ demo, admin, google, adminEmail, busy, problem, onStar
         <div className="lp-footer-brand"><Brand />
           <p>See what’s in your Amazon India, Flipkart, Myntra and Nykaa carts, and when it’s expected to arrive.</p>
           <small>© 2026 Cartzz. All rights reserved.</small></div>
-        <nav aria-label="Product"><h3>Product</h3><a href="#features">Features</a><a href="#how">How it works</a><a href="#pricing">Pricing</a><a href="#faq">FAQ</a></nav>
+        <nav aria-label="Product"><h3>Product</h3><a href="#features">Features</a><a href="#how">How it works</a>{showPricing && <a href="#pricing">Pricing</a>}<a href="#faq">FAQ</a></nav>
         <nav aria-label="Stores"><h3>Stores</h3>{storeIds.map(store => <a key={store} href="#stores">{stores[store].name}</a>)}</nav>
         <nav aria-label="Legal"><h3>Company</h3><a href="/privacy">Privacy policy</a><a href="#privacy">Your data</a></nav>
       </div>
