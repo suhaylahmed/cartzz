@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, ArrowUpRight, CalendarDays, Check, ChevronRight, CircleAlert, History as HistoryIcon,
   Bookmark, LayoutGrid, Link2, Minus, Monitor, Plus, Settings, ShoppingBag, Trash2, UserRound, X } from "lucide-react";
-import { type Cart, coreStoreIds, type History, type Item, flipkartProductSearch, groupCarts, priceCurrency as currencySchema, productImageUrl, productUrl, retailerName, retailerProductUrl, storeBrand, storeIds, isWebStore, type CartStore } from "@/lib/cart";
+import { type Cart, type History, type Item, flipkartProductSearch, groupCarts, priceCurrency as currencySchema, productImageUrl, productUrl, retailerName, retailerProductUrl, storeBrand, storeIds, isWebStore, type CartStore } from "@/lib/cart";
 import { deliveryLabel } from "@/lib/delivery";
 import { AnimatedNumber } from "@/components/ui/number-flow";
 import { TextShimmer } from "./agent-status";
@@ -11,6 +11,7 @@ import { Brand, BrandGlyph } from "./brand";
 import { CartWorkspace, ProductThumbnail, StoreMark, timestamp } from "./cart-workspace";
 import { AdminLogin } from "./admin-login";
 import { GoogleButton } from "./google-button";
+import { worldStores } from "./showcase";
 import { Landing } from "./landing";
 import { Overview } from "./overview";
 import type { SavedList } from "@/lib/saved";
@@ -89,8 +90,8 @@ function WelcomePreview({ pairing }: { pairing: boolean }) {
       <h2 id="preview-title">{pairing ? "After you pair Chrome" : "Keep your carts in sight"}</h2>
       <p>See your products, last observed prices, and delivery estimates together.</p>
     </div>
-    <ul className="preview-retailers" aria-label="Cartzz retailers">{coreStoreIds.map(store =>
-      <li key={store}><StoreMark store={store} /><span>{retailerName(store)}</span></li>)}</ul>
+    <ul className="preview-retailers" aria-label="Cartzz retailers">{worldStores.slice(0, 4).map(store =>
+      <li key={store.id}><StoreMark store={store.id} /><span>{store.name}</span></li>)}</ul>
     <div className="preview-sync"><Monitor size={20} /><span>Choose which stores to sync in the Chrome extension.</span></div>
   </section>;
 }

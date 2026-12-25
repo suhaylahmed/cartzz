@@ -4,30 +4,39 @@ import { type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } f
 import { ArrowRight, ArrowUpRight, CalendarDays, Check, ChevronDown, CircleAlert, History as HistoryIcon,
   KeyRound, LayoutGrid, Link2, List, Minus, MousePointerClick, Pause, Plus, Puzzle, RefreshCw, Search, Settings, ShieldCheck,
   ShoppingBag, Smartphone, Trash2 } from "lucide-react";
-import { coreStoreIds as storeIds, stores, type StoreId } from "@/lib/cart";
 import { Brand, BrandGlyph, FadedWordmark, Wordmark } from "./brand";
 import { StoreMark } from "./cart-workspace";
-import { type ArtKind, ProductArt } from "./product-art";
 import { AdminLogin } from "./admin-login";
 import { GoogleButton } from "./google-button";
 import { PricingSection } from "./pricing-section";
+import { formatSample, type Photo, regionCurrency, sample, type SampleItem, sampleItems, samplePrice, sampleTotal, worldStore, worldStores } from "./showcase";
 
 type Props = {
   demo: boolean; admin: boolean; google: boolean; adminEmail: string;
   busy: boolean; problem: string; onStart: () => void; onGoogle: () => void; onAdmin: (email: string, password: string) => void;
 };
 
-type MockItem = { art: ArtKind; name: string; variant: string; price: string; store: StoreId; when: string; soon?: boolean };
-const mockItems: MockItem[] = [
-  { art: "sneaker", name: "Court Classic Sneakers", variant: "White · UK 8", price: "₹3,499", store: "myntra", when: "Tomorrow", soon: true },
-  { art: "headphones", name: "Wireless ANC Headphones", variant: "Midnight", price: "₹5,990", store: "amazon", when: "Sat, 23 Nov", soon: true },
-  { art: "lamp", name: "Studio Desk Lamp", variant: "Charcoal", price: "₹2,299", store: "flipkart", when: "25–27 Nov" },
-  { art: "lipstick", name: "Matte Lip Colour", variant: "Rosewood", price: "₹499", store: "nykaa", when: "26 Nov" }
-];
+const featured = sampleItems.slice(0, 4);
+/** Stores with something in the sample carts, best-known first. */
+const cartStores = worldStores.filter(store => sampleItems.some(item => item.store === store.name));
+
+function ProductPhoto({ photo }: { photo: Photo }) {
+  return <img className="lp-photo" src={`/products/${photo}.webp`} width={640} height={640} alt="" decoding="async" />;
+}
+
+function price(item: SampleItem) {
+  const currency = regionCurrency();
+  return formatSample(samplePrice(item.usd, currency), currency);
+}
+
+function total(items: SampleItem[]) {
+  const currency = regionCurrency();
+  return formatSample(sampleTotal(items, currency), currency);
+}
 
 const faqs = [
   { q: "Which stores does Cartzz support?",
-    a: "Supported stores including Amazon, Flipkart, AJIO, Walmart and Target turn on when you pair Chrome. On unfamiliar shops, Cartzz can show a Track this store prompt on the page. You can pause stores or turn off these prompts in the extension." },
+    a: "Supported stores including Amazon, eBay, Walmart, Target and IKEA turn on when you pair Chrome. On unfamiliar shops, Cartzz can show a Track this store prompt on the page. You can pause stores or turn off these prompts in the extension." },
   { q: "Do I need to give Cartzz my store passwords?",
     a: "No. Cartzz never asks for retailer credentials. The extension reads the cart page you already see in your own signed-in browser. It doesn't place orders or change your cart." },
   { q: "Where do delivery dates come from?",
@@ -121,13 +130,13 @@ function Faq({ demo, admin, busy, onStart }: { demo: boolean; admin: boolean; bu
   </div>;
 }
 
-function FloatCard({ item, className }: { item: MockItem; className: string }) {
+function FloatCard({ item, className }: { item: SampleItem; className: string }) {
   return <div className={"lp-float " + className} aria-hidden="true">
-    <div className="lp-float-art"><ProductArt kind={item.art} /></div>
+    <div className="lp-float-art"><ProductPhoto photo={item.photo} /></div>
     <div className="lp-float-body">
-      <span className="lp-float-store"><StoreMark store={item.store} />{stores[item.store].name}</span>
+      <span className="lp-float-store"><StoreMark store={worldStore(item.store).id} />{item.store}</span>
       <strong>{item.name}</strong>
-      <span className="lp-float-row"><b>{item.price}</b><em className={item.soon ? "soon" : undefined}><CalendarDays size={12} />{item.when}</em></span>
+      <span className="lp-float-row"><b>{price(item)}</b><em className={item.soon ? "soon" : undefined}><CalendarDays size={12} />{item.when}</em></span>
     </div>
   </div>;
 }
@@ -142,33 +151,34 @@ function DashboardMock() {
         <p className="lp-mock-nav"><HistoryIcon size={13} />History</p>
         <p className="lp-mock-nav"><Settings size={13} />Settings</p>
         <small>Retailers</small>
-        {storeIds.map((store, index) => <p className="lp-mock-nav" key={store}><StoreMark store={store} />{stores[store].name}
-          <em>{[3, 2, 4, 1][index]}</em></p>)}
+        {cartStores.map(store => <p className="lp-mock-nav" key={store.id}><StoreMark store={store.id} />{store.name}
+          <em>{sampleItems.filter(item => item.store === store.name).length}</em></p>)}
       </aside>
       <div className="lp-mock-main">
         <div className="lp-mock-head"><div><small>Good evening</small><strong>Here’s what’s in your carts</strong></div>
-          <span className="lp-mock-pill"><i />4 stores syncing</span></div>
+          <span className="lp-mock-pill"><i />{cartStores.length} stores syncing</span></div>
         <div className="lp-mock-kpis">
-          {[["Items in carts", "10", "across 4 stores", "up"], ["Estimated value", "₹18,436", "last observed prices", ""],
-            ["Arriving this week", "6", "next: tomorrow", "up"], ["Stores syncing", "4/4", "all up to date", "up"]].map(([label, value, note, tone]) =>
+          {[["Items in carts", String(sampleItems.length), `across ${cartStores.length} stores`, "up"], ["Estimated value", total(sampleItems), "last observed prices", ""],
+            ["Arriving this week", String(sampleItems.length), "next: tomorrow", "up"], ["Stores syncing", `${cartStores.length}/${cartStores.length}`, "all up to date", "up"]].map(([label, value, note, tone]) =>
             <div className="lp-mock-kpi" key={label}><small>{label}</small><strong>{value}</strong>
               <span className={tone}>{note}</span></div>)}
         </div>
         <div className="lp-mock-panels">
           <div className="lp-mock-panel">
             <p className="lp-mock-title">Arriving soon</p>
-            {mockItems.map(item => <div className="lp-mock-row" key={item.name}>
-              <span className="lp-mock-thumb"><ProductArt kind={item.art} /></span>
-              <span className="lp-mock-name">{item.name}<small>{stores[item.store].name}</small></span>
+            {featured.map(item => <div className="lp-mock-row" key={item.name}>
+              <span className="lp-mock-thumb"><ProductPhoto photo={item.photo} /></span>
+              <span className="lp-mock-name">{item.name}<small>{item.store}</small></span>
               <em className={item.soon ? "soon" : undefined}>{item.when}</em>
             </div>)}
           </div>
           <div className="lp-mock-grid">
-            {(["shirt", "watch", "mug"] as ArtKind[]).map((art, index) => <div className="lp-mock-card" key={art}>
-              <span className="lp-mock-cardart"><ProductArt kind={art} /></span>
-              <span className="lp-mock-cardname">{["Linen Relaxed Shirt", "Field Watch 38mm", "Travel Mug 450 ml"][index]}</span>
-              <b>{["₹1,499", "₹4,250", "₹1,099"][index]}</b>
-              <em className={index === 1 ? "" : "soon"}><CalendarDays size={10} />{["Tomorrow", "24–26 Nov", "Sat, 23 Nov"][index]}</em>
+            {[sample("shirt"), sample("watch"), sample("mug")].map(item => <div className="lp-mock-card" key={item.photo}>
+              <span className="lp-mock-cardart"><ProductPhoto photo={item.photo} /></span>
+              <span className="lp-mock-cardname">{item.name}</span>
+              <span className="lp-mock-cardstore"><StoreMark store={worldStore(item.store).id} />{item.store}</span>
+              <b>{price(item)}</b>
+              <em className={item.soon ? "soon" : ""}><CalendarDays size={10} />{item.when}</em>
             </div>)}
           </div>
         </div>
@@ -182,12 +192,12 @@ function PhoneMock() {
     <div className="lp-phone-screen">
       <div className="lp-phone-notch" />
       <div className="lp-phone-top"><span className="lp-mock-brand"><span><BrandGlyph /></span><Wordmark /></span></div>
-      <div className="lp-phone-chips">{storeIds.map(store => <span key={store}><StoreMark store={store} /></span>)}</div>
+      <div className="lp-phone-chips">{cartStores.slice(0, 5).map(store => <span key={store.id}><StoreMark store={store.id} /></span>)}</div>
       <p className="lp-phone-h">Shopping carts</p>
-      <div className="lp-phone-next"><CalendarDays size={14} /><span><small>Next expected delivery</small>Court Classic Sneakers<em>Tomorrow · Myntra</em></span></div>
+      <div className="lp-phone-next"><CalendarDays size={14} /><span><small>Next expected delivery</small>{featured[0].name}<em>{featured[0].when} · {featured[0].store}</em></span></div>
       <div className="lp-phone-grid">
-        {mockItems.map(item => <div key={item.name} className="lp-phone-card">
-          <span><ProductArt kind={item.art} /></span><b>{item.price}</b><em className={item.soon ? "soon" : undefined}>{item.when}</em>
+        {featured.map(item => <div key={item.name} className="lp-phone-card">
+          <span><ProductPhoto photo={item.photo} /></span><b>{price(item)}</b><em className={item.soon ? "soon" : undefined}>{item.when}</em>
         </div>)}
       </div>
       <div className="lp-phone-tabs"><span className="on"><LayoutGrid size={14} />Carts</span><span><HistoryIcon size={14} />History</span><span><Settings size={14} />Settings</span></div>
@@ -218,14 +228,14 @@ export function Landing({ demo, admin, google, adminEmail, busy, problem, onStar
     <main id="lp-main">
       <section className="lp-hero" aria-labelledby="lp-title">
         <div className="lp-hero-bg" aria-hidden="true" />
-        <FloatCard item={mockItems[0]} className="f1" />
-        <FloatCard item={mockItems[1]} className="f2" />
-        <FloatCard item={mockItems[2]} className="f3" />
-        <FloatCard item={mockItems[3]} className="f4" />
+        <FloatCard item={featured[0]} className="f1" />
+        <FloatCard item={featured[1]} className="f2" />
+        <FloatCard item={featured[2]} className="f3" />
+        <FloatCard item={featured[3]} className="f4" />
         <div className="lp-hero-copy">
           <button type="button" className="lp-chip" onClick={() => scrollTo("stores")}>
-            <span className="lp-chip-marks">{storeIds.map(store => <StoreMark key={store} store={store} />)}</span>
-            <span className="lp-chip-long">Works with Amazon, Flipkart, Myntra, Nykaa &amp; any store you track</span>
+            <span className="lp-chip-marks">{worldStores.slice(0, 6).map(store => <StoreMark key={store.id} store={store.id} />)}</span>
+            <span className="lp-chip-long">Works with Amazon, eBay, Walmart, Nike, IKEA &amp; any store you track</span>
             <span className="lp-chip-short">Works with any store you shop</span>
           </button>
           <h1 id="lp-title">Every cart you’ve filled, <strong>finally</strong> <span className="lp-underline">in one place.</span></h1>
@@ -251,7 +261,7 @@ export function Landing({ demo, admin, google, adminEmail, busy, problem, onStar
 
       <section className="lp-stores" id="stores" aria-label="Supported stores">
         <p>Your carts from</p>
-        <ul>{storeIds.map(store => <li key={store}><StoreMark store={store} /><span>{stores[store].name}</span></li>)}</ul>
+        <ul>{worldStores.map(store => <li key={store.id}><StoreMark store={store.id} /><span>{store.name}</span></li>)}</ul>
       </section>
 
       <section className="lp-section" id="features" aria-labelledby="features-title">
@@ -266,12 +276,13 @@ export function Landing({ demo, admin, google, adminEmail, busy, problem, onStar
             <div className="lp-cell-copy"><LayoutGrid className="lp-cell-icon" size={22} />
               <h3>One view for every cart</h3><p>Products grouped by store with photos, variants, quantities and the last price Cartzz saw.</p></div>
             <div className="lp-art lp-art-stores">
-              {([["amazon", 4, "₹11,537", ["headphones", "mug", "watch"]], ["myntra", 3, "₹6,297", ["sneaker", "shirt", "tote"]],
-                ["flipkart", 1, "₹2,299", ["lamp"]]] as [StoreId, number, string, ArtKind[]][]).map(([store, count, total, arts], index) =>
-                <div className="lp-store-card" style={{ "--i": index } as React.CSSProperties} key={store}>
-                  <StoreMark store={store} /><span><strong>{stores[store].name}</strong><small>{count} {count === 1 ? "item" : "items"} · {total}</small></span>
-                  <span className="lp-store-thumbs">{arts.map(art => <i key={art}><ProductArt kind={art} /></i>)}</span>
-                </div>)}
+              {["Amazon", "Walmart", "IKEA"].map((name, index) => {
+                const items = sampleItems.filter(item => item.store === name);
+                return <div className="lp-store-card" style={{ "--i": index } as React.CSSProperties} key={name}>
+                  <StoreMark store={worldStore(name).id} /><span><strong>{name}</strong><small>{items.length} {items.length === 1 ? "item" : "items"} · {total(items)}</small></span>
+                  <span className="lp-store-thumbs">{items.map(item => <i key={item.photo}><ProductPhoto photo={item.photo} /></i>)}</span>
+                </div>;
+              })}
             </div>
           </article>
           <article className="lp-cell lp-spot">
@@ -281,7 +292,7 @@ export function Landing({ demo, admin, google, adminEmail, busy, problem, onStar
             <div className="lp-art lp-art-week">
               {[["Thu", "21", ""], ["Fri", "22", "sneaker"], ["Sat", "23", "headphones"], ["Sun", "24", ""], ["Mon", "25", "lamp"], ["Tue", "26", "lipstick"], ["Wed", "27", ""]].map(([day, date, art], index) =>
                 <div className={"lp-day" + (index === 1 ? " on" : "")} key={day}><small>{day}</small><b>{date}</b>
-                  {art ? <i><ProductArt kind={art as ArtKind} /></i> : <i className="empty" />}</div>)}
+                  {art ? <i><ProductPhoto photo={art as Photo} /></i> : <i className="empty" />}</div>)}
               <div className="lp-week-tip"><CalendarDays size={13} />2 items arrive by Saturday</div>
             </div>
           </article>
@@ -291,7 +302,7 @@ export function Landing({ demo, admin, google, adminEmail, busy, problem, onStar
               <h3>A history of every change</h3><p>Additions, removals and quantity changes are recorded by day, so you always know what moved.</p></div>
             <div className="lp-art lp-art-history">
               {[["added", Plus, "Added", "Wireless ANC Headphones", "8:41 pm"], ["quantity", ShoppingBag, "Qty 1 → 2", "Linen Relaxed Shirt", "6:12 pm"],
-                ["removed", Minus, "Removed", "Canvas Tote Bag", "Yesterday"]].map(([kind, Icon, label, name, time]) => {
+                ["removed", Minus, "Removed", "Linen Tote Bag", "Yesterday"]].map(([kind, Icon, label, name, time]) => {
                 const I = Icon as typeof Plus;
                 return <div className="lp-event" key={name as string}><span className={"event-icon " + kind}><I size={14} /></span>
                   <span><strong>{name as string}</strong><small>{label as string}</small></span><time>{time as string}</time></div>;
@@ -306,8 +317,8 @@ export function Landing({ demo, admin, google, adminEmail, busy, problem, onStar
               <div className="lp-popup">
                 <div className="lp-popup-head"><span className="lp-mock-brand"><span><BrandGlyph /></span><Wordmark /></span>
                   <em><i />Paired</em></div>
-                {storeIds.map((store, index) => <div className="lp-popup-row" key={store}><StoreMark store={store} />
-                  <span>{stores[store].name}<small>{index === 3 ? "Paused" : "Syncing"}</small></span>
+                {worldStores.slice(0, 4).map((store, index) => <div className="lp-popup-row" key={store.id}><StoreMark store={store.id} />
+                  <span>{store.name}<small>{index === 3 ? "Paused" : "Syncing"}</small></span>
                   <i className={"lp-toggle" + (index === 3 ? "" : " on")} /></div>)}
               </div>
             </div>
@@ -321,8 +332,8 @@ export function Landing({ demo, admin, google, adminEmail, busy, problem, onStar
               <div className="lp-search-tools"><span>Soonest delivery <ChevronDown size={13} /></span>
                 <span className="lp-seg"><b><LayoutGrid size={13} /></b><i><List size={13} /></i></span></div>
               <div className="lp-search-results">
-                <div><i><ProductArt kind="shirt" /></i><span>Linen Relaxed Shirt<small>Myntra · ₹1,499</small></span><em className="soon">Tomorrow</em></div>
-                <div><i><ProductArt kind="tote" /></i><span>Linen Tote Bag<small>Amazon India · ₹799</small></span><em>26 Nov</em></div>
+                <div><i><ProductPhoto photo="shirt" /></i><span>Linen Relaxed Shirt<small>{sample("shirt").store} · {price(sample("shirt"))}</small></span><em className="soon">Tomorrow</em></div>
+                <div><i><ProductPhoto photo="tote" /></i><span>Linen Tote Bag<small>{sample("tote").store} · {price(sample("tote"))}</small></span><em>26 Nov</em></div>
               </div>
             </div>
           </article>
@@ -361,7 +372,7 @@ export function Landing({ demo, admin, google, adminEmail, busy, problem, onStar
             <p>Enter the 8-character code from the extension and pick your stores.</p>
           </li>
           <li className="lp-step lp-spot">
-            <div className="lp-step-art"><div className="lp-toast"><span><RefreshCw size={14} /></span><div><strong>Amazon India synced</strong><small>Headphones added · just now</small></div></div></div>
+            <div className="lp-step-art"><div className="lp-toast"><span><RefreshCw size={14} /></span><div><strong>Amazon synced</strong><small>Headphones added · just now</small></div></div></div>
             <span className="lp-step-num">3</span><h3>Shop as usual</h3>
             <p>Add things to your cart like you always do. Cartzz keeps up in the background.</p>
           </li>
@@ -396,16 +407,16 @@ export function Landing({ demo, admin, google, adminEmail, busy, problem, onStar
 
     <footer className="lp-footer">
       <div className="lp-footer-cta">
-        <p className="lp-footer-kicker"><span className="lp-chip-marks">{storeIds.map(store => <StoreMark key={store} store={store} />)}</span>Four stores. One dashboard.</p>
+        <p className="lp-footer-kicker"><span className="lp-chip-marks">{worldStores.slice(0, 6).map(store => <StoreMark key={store.id} store={store.id} />)}</span>Every store. One dashboard.</p>
         <h2>Your carts, finally in one place.</h2>
         <button className="lp-pill" disabled={busy} onClick={onStart}>{adminFirst ? "Admin sign in" : demoFirst ? "Open dashboard" : "Get started"}<span><ArrowUpRight size={17} /></span></button>
       </div>
       <div className="lp-footer-grid">
         <div className="lp-footer-brand"><Brand />
-          <p>See what’s in your Amazon India, Flipkart, Myntra and Nykaa carts, and when it’s expected to arrive.</p>
+          <p>See what’s in your Amazon, eBay, Walmart, Nike and IKEA carts, and when it’s expected to arrive.</p>
           <small>© 2026 Cartzz. All rights reserved.</small></div>
         <nav aria-label="Product"><h3>Product</h3><a href="#features">Features</a><a href="#how">How it works</a>{showPricing && <a href="#pricing">Pricing</a>}<a href="#faq">FAQ</a></nav>
-        <nav aria-label="Stores"><h3>Stores</h3>{storeIds.map(store => <a key={store} href="#stores">{stores[store].name}</a>)}</nav>
+        <nav aria-label="Stores"><h3>Stores</h3>{worldStores.slice(0, 5).map(store => <a key={store.id} href="#stores">{store.name}</a>)}</nav>
         <nav aria-label="Legal"><h3>Company</h3><a href="/privacy">Privacy policy</a><a href="#privacy">Your data</a></nav>
       </div>
       <FadedWordmark className="lp-wordmark" />

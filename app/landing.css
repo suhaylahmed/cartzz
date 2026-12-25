@@ -84,9 +84,8 @@
 }
 .lp-chip-short { display: none; }
 @media (max-width: 600px) { .lp-chip-long { display: none; } .lp-chip-short { display: inline; } }
-.lp-chip-marks { display: inline-flex; }
-.lp-chip-marks .store-mark { width: 26px; height: 26px; margin-left: -7px; border: 2px solid var(--white); border-radius: 99px; }
-.lp-chip-marks .store-mark:first-child { margin-left: 0; }
+.lp-chip-marks { display: inline-flex; gap: 3px; }
+.lp-chip-marks .store-mark { width: 24px; height: 24px; border: 1px solid var(--line); border-radius: 7px; }
 .lp-hero h1 { margin-top: 28px; font-size: clamp(2.6rem, 1.3rem + 4.7vw, 4.75rem); font-weight: 500; line-height: 1.02;
   letter-spacing: -.05em; text-wrap: balance; }
 .lp-hero h1 strong { font-weight: 800; }
@@ -129,8 +128,9 @@
 .lp-float { position: absolute; z-index: 1; display: grid; width: 210px; overflow: hidden; border: 1px solid #ffffffcc;
   border-radius: 20px; background: #ffffffeb; box-shadow: 0 1px 2px #0f1a2a0f, 0 18px 40px -12px #0f1a2a33;
   -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
-.lp-float-art { display: grid; place-items: center; height: 128px; margin: 8px 8px 0; border-radius: 14px; background: var(--surface-sunken); }
-.lp-float-art svg { width: 92px; height: 92px; }
+/* Product photos fill their frame */
+.lp-photo { display: block; width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
+.lp-float-art { height: 156px; margin: 8px 8px 0; border-radius: 14px; background: var(--surface-sunken); }
 .lp-float-body { display: grid; gap: 4px; padding: 10px 14px 14px; }
 .lp-float-store { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: .6875rem; font-weight: 500; }
 .lp-float-store .store-mark { width: 18px; height: 18px; border-radius: 5px; border: 0; }
@@ -193,16 +193,16 @@
 .lp-mock-row { display: flex; align-items: center; gap: 10px; padding: 7px 0; }
 .lp-mock-row + .lp-mock-row { border-top: 1px solid var(--line); }
 .lp-mock-thumb { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 8px; background: var(--surface-sunken); }
-.lp-mock-thumb svg { width: 26px; height: 26px; }
 .lp-mock-name { flex: 1; min-width: 0; overflow: hidden; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
 .lp-mock-name small { display: block; color: var(--subtle); font-weight: 400; font-size: .6875rem; }
 .lp-mock-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .lp-mock-card { display: grid; gap: 4px; align-content: start; padding: 6px 6px 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--white); }
 .lp-mock-card b { padding: 0 4px; font-size: .875rem; }
 .lp-mock-card em { justify-self: start; margin-left: 4px; }
-.lp-mock-cardart { display: grid; place-items: center; aspect-ratio: 1; border-radius: 8px; background: var(--surface-sunken); }
-.lp-mock-cardart svg { width: 64%; height: 64%; }
+.lp-mock-cardart { overflow: hidden; aspect-ratio: 1; border-radius: 8px; background: var(--surface-sunken); }
 .lp-mock-cardname { padding: 2px 4px 0; overflow: hidden; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
+.lp-mock-cardstore { display: flex; align-items: center; gap: 5px; padding: 0 4px; color: var(--muted); font-size: .6875rem; }
+.lp-mock-cardstore .store-mark { width: 14px; height: 14px; border: 0; border-radius: 4px; }
 @container (max-width: 760px) {
   .lp-mock { grid-template-columns: 1fr; min-height: 0; }
   .lp-mock-side { display: none; }
@@ -256,7 +256,6 @@
 .lp-store-thumbs { display: flex; }
 .lp-store-thumbs i { display: grid; place-items: center; width: 34px; height: 34px; margin-left: -8px; border: 2px solid var(--white);
   border-radius: 10px; background: var(--surface-sunken); }
-.lp-store-thumbs svg { width: 26px; height: 26px; }
 
 .lp-art-week { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; align-content: center; }
 .lp-day { display: grid; justify-items: center; gap: 6px; padding: 10px 4px; border: 1px solid var(--line); border-radius: 14px;
@@ -264,7 +263,6 @@
 .lp-day small { color: var(--subtle); font-size: .6875rem; font-weight: 600; }
 .lp-day b { font-size: 1rem; font-weight: 700; }
 .lp-day i { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: var(--green-tint); }
-.lp-day i svg { width: 28px; height: 28px; }
 .lp-day i.empty { background: none; border: 1px dashed var(--line-strong); }
 .lp-day.on { border-color: var(--blue); box-shadow: 0 0 0 3px #066dff1f, var(--shadow-sm); }
 .lp-day.on small { color: var(--blue); }
@@ -316,7 +314,6 @@
 .lp-search-results > div { display: flex; align-items: center; gap: 10px; padding: 10px 12px; }
 .lp-search-results > div + div { border-top: 1px solid var(--line); }
 .lp-search-results i { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; background: var(--surface-sunken); }
-.lp-search-results i svg { width: 28px; height: 28px; }
 .lp-search-results span { display: grid; flex: 1; font-size: .8125rem; font-weight: 600; }
 .lp-search-results small { color: var(--muted); font-size: .75rem; font-weight: 400; }
 
@@ -392,7 +389,6 @@
 .lp-phone-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 12px 16px; }
 .lp-phone-card { display: grid; gap: 4px; padding: 5px 5px 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--white); }
 .lp-phone-card > span { display: grid; place-items: center; aspect-ratio: 1; border-radius: 8px; background: var(--surface-sunken); }
-.lp-phone-card svg { width: 66%; height: 66%; }
 .lp-phone-card b { padding: 0 3px; font-size: .8125rem; }
 .lp-phone-card em { justify-self: start; margin-left: 3px; }
 .lp-phone-tabs { position: absolute; inset: auto 0 0; display: grid; grid-template-columns: repeat(3, 1fr); padding: 8px 8px 18px;
@@ -602,6 +598,7 @@
   .lp-hero-bg { inset: 0 8px 40%; border-radius: 24px; }
   .lp-chip { font-size: .75rem; padding-right: 12px; }
   .lp-chip-marks .store-mark { width: 22px; height: 22px; }
+  .lp-chip .store-mark:nth-child(n+5) { display: none; }
   .lp-hero h1 { margin-top: 22px; }
   .lp-underline { white-space: normal; }
   .lp-cta-row { flex-direction: column; margin-top: 28px; }

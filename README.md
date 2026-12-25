@@ -128,7 +128,7 @@ Amazon Canada is included under the Amazon switch. When Amazon is **Partially en
 
 Use **Sync enabled carts** in the extension to refresh retailers you already track. When a store shows **Waiting for the first cart read** or **Open the cart to refresh**, open the cart while signed in to that retailer and set a delivery location if the store requires one. Cartzz keeps your last confirmed cart when a shop requires verification or the cart page is incomplete.
 
-The sidebar uses official brand assets from [Amazon India](https://www.amazon.in/favicon.ico), [Flipkart](https://www.flipkart.com/favicon.ico), and the published app listings for [Myntra](https://play.google.com/store/apps/details?id=com.myntra.android) and [Nykaa](https://play.google.com/store/apps/details?id=com.fsn.nykaa). Product photos use allowlisted retailer image URLs and load without a dashboard referrer.
+The sidebar uses official brand assets from [Amazon India](https://www.amazon.in/favicon.ico), [Flipkart](https://www.flipkart.com/favicon.ico), and the published app listings for [Myntra](https://play.google.com/store/apps/details?id=com.myntra.android) and [Nykaa](https://play.google.com/store/apps/details?id=com.fsn.nykaa). Product photos use allowlisted retailer image URLs and load without a dashboard referrer. Landing page product photos in `public/products/` come from Unsplash under the [Unsplash License](https://unsplash.com/license).
 
 ## Google sign-in
 
