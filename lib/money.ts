@@ -1,4 +1,4 @@
-import type { PriceCurrency } from "./cart";
+import { storeCurrency, type Cart, type PriceCurrency } from "./cart";
 import { minorDigits } from "./web-stores.ts";
 
 /** Amounts are stored in the currency's minor unit: paise, cents, or whole yen. */
@@ -12,4 +12,19 @@ export function formatMoney(minor: number, currency: PriceCurrency = "INR", mini
     style: "currency", currency, currencyDisplay: currency === "INR" ? "symbol" : "code",
     minimumFractionDigits: Math.min(minimumFractionDigits, digits), maximumFractionDigits: digits
   }).format(majorAmount(minor, currency));
+}
+
+export function cartTotals(carts: readonly Pick<Cart, "store" | "items">[]) {
+  const amounts = new Map<PriceCurrency, number>();
+  let units = 0;
+  let unpricedUnits = 0;
+  for (const cart of carts) {
+    for (const item of cart.items) {
+      units += item.quantity;
+      if (item.pricePaise === null) { unpricedUnits += item.quantity; continue; }
+      const currency = item.priceCurrency ?? storeCurrency(cart.store);
+      amounts.set(currency, (amounts.get(currency) ?? 0) + item.pricePaise * item.quantity);
+    }
+  }
+  return { units, unpricedUnits, subtotal: [...amounts].map(([currency, amount]) => ({ currency, amount })) };
 }

@@ -2,32 +2,35 @@
 
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowUpRight, Bookmark, BookmarkCheck, Check, Info, Loader2, MapPin, Pencil, Plus, Search, ShoppingBag, Star, X,
+  ArrowRight, ScanLine, Layers, RefreshCw, ArrowUpRight, Bookmark, BookmarkCheck, Check, Info, Loader2, MapPin, Pencil, Plus, Search, ShoppingBag, Star, X,
 } from "lucide-react";
 import { type Item, retailerName, storeCurrency } from "@/lib/cart";
-import { agentEvent, type AgentStep, type ComparisonInput, type ComparisonMode, type LiveOffer } from "@/lib/comparison";
+import { agentEvent, conditionLabel, type AgentLead, type AgentStep, type ComparisonInput, type ComparisonMode, type LiveOffer } from "@/lib/comparison";
 import { byRating, landedPaise, rankDeals } from "@/lib/deals";
 import { deliveryLabel } from "@/lib/delivery";
 import { formatMoney } from "@/lib/money";
 import { AnimatedMoney, AnimatedNumber } from "@/components/ui/number-flow";
+import { resaleLinks } from "@/lib/resale";
 import type { SavedList, SavedOffer } from "@/lib/saved";
 import { AgentStatus } from "./agent-status";
 import { RetailerLogo } from "./brand";
 import { ProductThumbnail } from "./product-thumbnail";
 
-const clock = new Intl.DateTimeFormat("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
-const indiaDay = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit", timeZone: "Asia/Kolkata" });
+const zones: Record<string, string> = { INR: "Asia/Kolkata", CAD: "America/Toronto", USD: "America/New_York",
+  GBP: "Europe/London", EUR: "Europe/Berlin", AED: "Asia/Dubai", RUB: "Europe/Moscow" };
+const stockLabel = { in_stock: "In stock", unknown: "Availability unknown", preorder: "Preorder",
+  backorder: "Backorder", out_of_stock: "Out of stock" };
 const unavailable = "Live prices couldn’t be checked right now.";
 const modes: { id: ComparisonMode; label: string; empty: string }[] = [
   { id: "exact", label: "Exact match", empty: "No store showed this exact item with a price we could confirm." },
-  { id: "similar", label: "Similar", empty: "No other colours, sizes or storage options were found for this model." },
+  { id: "similar", label: "Similar", empty: "No compatible alternatives were confirmed. Try a broader product type or remove optional features." },
   { id: "used", label: "Second-hand", empty: "No used or refurbished listings for this item could be confirmed." },
 ];
 
 type Phase = "running" | "done" | "failed";
-type Sort = "price" | "delivery" | "saving" | "rating";
+type Sort = "recommended" | "price" | "delivery" | "saving" | "rating";
 const sorts: { id: Sort; label: string }[] = [
-  { id: "price", label: "Lowest price" }, { id: "delivery", label: "Fastest delivery" }, { id: "saving", label: "Biggest discount" },
+  { id: "recommended", label: "Recommended" }, { id: "price", label: "Lowest price" }, { id: "delivery", label: "Fastest delivery" }, { id: "saving", label: "Biggest discount" },
   { id: "rating", label: "Top rated" },
 ];
 const ratingCount = new Intl.NumberFormat("en-IN", { notation: "compact", maximumFractionDigits: 1 });
@@ -45,10 +48,11 @@ function failureFor(response: Response): Failure {
   return { message: unavailable, canRetry: true };
 }
 
-function relativeDelivery(delivery: LiveOffer["delivery"]) {
+function relativeDelivery(delivery: LiveOffer["delivery"], timeZone: string) {
   if (!delivery) return null;
-  const today = indiaDay.format(new Date());
-  const tomorrow = indiaDay.format(new Date(Date.now() + 86_400_000));
+  const day = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit", timeZone });
+  const today = day.format(new Date());
+  const tomorrow = day.format(new Date(Date.now() + 86_400_000));
   if (delivery.from === delivery.to && delivery.from === today) return "Today";
   if (delivery.from === delivery.to && delivery.from === tomorrow) return "Tomorrow";
   return deliveryLabel(delivery);
@@ -68,17 +72,18 @@ function OfferImage({ src }: { src: string | null }) {
 function useAgentRun(request: ComparisonInput, mode: ComparisonMode, query: string | undefined, attempt: number) {
   const [steps, setSteps] = useState<AgentStep[]>([]);
   const [offers, setOffers] = useState<LiveOffer[]>([]);
-  const [plan, setPlan] = useState<{ query: string; edited: boolean; identity?: string; kind?: "model" | "generic" }>();
+  const [leads, setLeads] = useState<AgentLead[]>([]);
+  const [plan, setPlan] = useState<{ query: string; edited: boolean; identity?: string; kind?: "model" | "generic"; brand?: string; alternatives?: string[] }>();
   const [phase, setPhase] = useState<Phase>("running");
   const [failure, setFailure] = useState<Failure>();
-  const [summary, setSummary] = useState<{ checked: number; found: number; cachedAt?: string }>();
+  const [summary, setSummary] = useState<{ checked: number; found: number; cachedAt?: string; partial?: boolean; rejected?: number }>();
   const [startedAt, setStartedAt] = useState(() => Date.now());
   const [finishedAt, setFinishedAt] = useState<number>();
 
   useEffect(() => {
     const abort = new AbortController();
     let finished = false;
-    setSteps([]); setOffers([]); setPlan(undefined); setSummary(undefined);
+    setSteps([]); setOffers([]); setLeads([]); setPlan(undefined); setSummary(undefined);
     setFailure(undefined); setFinishedAt(undefined); setPhase("running"); setStartedAt(Date.now());
     const finish = (next: Phase, issue?: Failure) => {
       if (finished || abort.signal.aborted) return;
@@ -105,10 +110,13 @@ function useAgentRun(request: ComparisonInput, mode: ComparisonMode, query: stri
       } else if (data.type === "offer") {
         if ((data.offer.priceCurrency ?? "INR") !== storeCurrency(request.store)) return;
         setOffers(current => [...current.filter(offer => offer.id !== data.offer.id), data.offer]);
+      } else if (data.type === "lead") {
+        setLeads(current => [...current.filter(lead => lead.url !== data.url), data]);
       } else if (data.type === "plan") {
-        setPlan({ query: data.query, edited: data.edited, identity: data.identity, kind: data.kind });
+        setPlan({ query: data.query, edited: data.edited, identity: data.identity, kind: data.kind,
+          brand: data.brand, alternatives: data.alternatives });
       } else if (data.type === "done") {
-        setSummary({ checked: data.checked, found: data.found, cachedAt: data.cachedAt });
+        setSummary(data);
         finish("done");
       } else {
         finish("failed", { message: data.message, canRetry: true });
@@ -144,7 +152,7 @@ function useAgentRun(request: ComparisonInput, mode: ComparisonMode, query: stri
     return () => { clearTimeout(start); abort.abort(); };
   }, [request, mode, query, attempt]);
 
-  return { steps, offers, plan, phase, failure, summary, startedAt, finishedAt };
+  return { steps, offers, leads, plan, phase, failure, summary, startedAt, finishedAt };
 }
 
 function toSaved(offer: LiveOffer, mode: ComparisonMode, item: Item, request: ComparisonInput): SavedOffer {
@@ -223,9 +231,10 @@ function SaveButton({ offer, lists, onSave }: {
   </div>;
 }
 
-function ModeRun({ item, request, mode, hidden, lists, onSaved, onCount, wishlisted }: {
+function ModeRun({ item, request, mode, hidden, lists, onSaved, onCount, onTry, wishlisted }: {
   item: Item; request: ComparisonInput; mode: ComparisonMode; hidden: boolean; lists: SavedList[]; wishlisted: boolean;
   onSaved: () => Promise<void> | void; onCount: (mode: ComparisonMode, count: number | null) => void;
+  onTry: (mode: ComparisonMode) => void;
 }) {
   const [query, setQuery] = useState<string>();
   const [attempt, setAttempt] = useState(0);
@@ -235,7 +244,7 @@ function ModeRun({ item, request, mode, hidden, lists, onSaved, onCount, wishlis
   const [now, setNow] = useState(() => Date.now());
   const [retryPending, setRetryPending] = useState(false);
   const run = useAgentRun(request, mode, query, attempt);
-  const { steps, offers, plan, phase, failure, summary } = run;
+  const { steps, offers, leads, plan, phase, failure, summary } = run;
 
   useEffect(() => {
     if (phase !== "running") return;
@@ -252,27 +261,46 @@ function ModeRun({ item, request, mode, hidden, lists, onSaved, onCount, wishlis
     return () => clearTimeout(timer);
   }, [retryAt]);
 
-  const [sort, setSort] = useState<Sort>("price");
-  const cartPrice = item.pricePaise;
-  // Ranked by what the shopper pays (price plus any stated delivery charge); prices far below every other store
-  // are flagged as possible fake shops and never shown as the cheapest.
-  const { sorted, suspicious, cheapest } = useMemo(() => rankDeals(offers, cartPrice, mode), [offers, cartPrice, mode]);
-  const ordered = useMemo(() => sort === "price" ? sorted : sorted.slice().sort((a, b) => sort === "delivery"
-    ? (a.delivery?.from ?? "9999").localeCompare(b.delivery?.from ?? "9999") || landedPaise(a) - landedPaise(b)
-    : sort === "rating" ? byRating(a, b)
-    : saving(b) - saving(a) || landedPaise(a) - landedPaise(b)), [sorted, sort]);
-  const inStock = sorted.filter(offer => offer.stock !== "out_of_stock" && !suspicious.has(offer.id));
-  const fastest = mode === "exact" ? inStock.filter(offer => offer.delivery)
-    .sort((a, b) => a.delivery!.from.localeCompare(b.delivery!.from) || landedPaise(a) - landedPaise(b))[0] : undefined;
-  const generic = plan?.kind === "generic";
+  const [sort, setSort] = useState<Sort>(mode === "similar" ? "recommended" : "price");
+  const currency = storeCurrency(request.store);
+  // Without a plan (the search failed early), the part of the title before the marketing text is the product's name.
+  const resale = mode === "used" && (plan || phase !== "running")
+    ? resaleLinks(currency, plan?.query ?? item.name.split(/[,|(]/)[0], item.name) : [];
+  const timeZone = zones[currency];
+  const clock = useMemo(() => new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit",
+    timeZone, timeZoneName: "short" }), [timeZone]);
+  const cartPrice = (item.priceCurrency ?? currency) === currency ? item.pricePaise : null;
+  const { sorted, suspicious, cheapest, total, listed, best, fastest, recommended, tier } = useMemo(
+    () => rankDeals(offers, cartPrice, mode), [offers, cartPrice, mode]);
+  const lead = mode === "similar" ? best : cheapest;
+  const ordered = sorted.slice().sort((a, b) => tier(a) - tier(b) || (sort === "recommended"
+    ? recommended.indexOf(a) - recommended.indexOf(b)
+    : sort === "delivery" ? (a.delivery?.to ?? "9999").localeCompare(b.delivery?.to ?? "9999")
+    : sort === "rating" ? byRating(a, b) : sort === "saving" ? saving(b) - saving(a) : 0));
+  const otherBrands = "From other brands";
+  const groups = new Map<string, LiveOffer[]>();
+  // Other brands lead the Similar tab, whichever brand has the top-ranked product.
+  if (mode === "similar" && offers.some(offer => tier(offer) === 0 && !offer.sameBrand && !offer.variantOfOriginal)) groups.set(otherBrands, []);
+  for (const offer of ordered) {
+    const heading = tier(offer) === 3 ? "Unusually low prices" : tier(offer) === 2 ? "Unavailable now"
+      : tier(offer) === 1 ? "Needs confirmation" : mode !== "similar" ? "Confirmed offers"
+      : offer.variantOfOriginal ? "Other variants"
+      : offer.sameBrand ? (plan?.brand ? `More from ${plan.brand}` : "More from the same brand") : otherBrands;
+    if (!groups.has(heading)) groups.set(heading, []);
+    groups.get(heading)!.push(offer);
+  }
   const seconds = Math.max(0, Math.round(((run.finishedAt ?? now) - run.startedAt) / 1000));
   const pages = steps.filter(step => step.kind === "page");
-  const empty = modes.find(entry => entry.id === mode)!.empty;
+  const empty = summary?.partial ? "The search ended before all stores could be checked. Try again."
+    : pages.length && pages.every(p => p.status === "blocked" || p.status === "failed")
+      ? "Stores were unavailable for this check. Try again later."
+      : modes.find(entry => entry.id === mode)!.empty;
 
+  const checked = Math.max(pages.length, summary?.checked ?? 0);
   let headline: string;
   if (phase === "running") headline = "";
   else if (phase === "failed") headline = failure?.message ?? unavailable;
-  else headline = `Cartfolio checked ${pages.length} ${pages.length === 1 ? "page" : "pages"} · ${summary?.found ?? 0} ${
+  else headline = `${summary?.partial ? "Partial results · " : ""}Cartfolio checked ${checked} ${checked === 1 ? "page" : "pages"} · ${summary?.found ?? 0} ${
     summary?.found === 1 ? "result" : "results"}`;
 
   function search(event: FormEvent) {
@@ -302,11 +330,18 @@ function ModeRun({ item, request, mode, hidden, lists, onSaved, onCount, wishlis
   }
 
   const originalPrice = wishlisted ? "wishlisted price" : "cart price";
-  const cheapestTotal = cheapest ? landedPaise(cheapest) : 0;
-  const cheapestNote = cartPrice === null ? "Live price"
-    : cheapest && cheapestTotal < cartPrice ? formatMoney(cartPrice - cheapestTotal, item.priceCurrency) + " less than your " + originalPrice
-    : cheapest && cheapestTotal > cartPrice ? "Your " + originalPrice + " is lower" : "Same as your " + originalPrice;
-
+  const priceLabel = total && cheapest === total ? "Lowest confirmed total" : "Lowest listed price";
+  function difference(offer: LiveOffer) {
+    if (!cartPrice || tier(offer) !== 0) return "";
+    const delta = cartPrice - landedPaise(offer);
+    const basis = offer.shippingPaise == null ? " before delivery" : " including stated delivery";
+    if (!delta) return "Same as your " + originalPrice + basis;
+    return formatMoney(Math.abs(delta), currency) + (delta > 0 ? " below your " : " above your ") + originalPrice + basis;
+  }
+  const keep = mode === "exact" && !wishlisted && phase === "done" && !summary?.partial && cartPrice != null
+    && recommended.length > 0 && recommended.every(o => landedPaise(o) >= cartPrice);
+  const showTotal = mode !== "similar" && total && lead !== total;
+  const showListed = listed && total && listed.shippingPaise == null && listed.pricePaise < landedPaise(total);
   return <div role="tabpanel" id={"lc-panel-" + mode} aria-labelledby={"lc-tab-" + mode} hidden={hidden} className="lc-mode">
     <div className="lc-query">
       {editing ? <form className="lc-query-form" onSubmit={search}>
@@ -321,6 +356,7 @@ function ModeRun({ item, request, mode, hidden, lists, onSaved, onCount, wishlis
           <span className="lc-query-label">{plan?.edited ? "Your search" : "Searching for"}</span>
           <strong>{plan?.query ?? (phase === "running" ? "Working out the best search wording…" : item.name)}</strong>
           {plan?.identity && !plan.edited && <small>{plan.identity}</small>}
+          {plan?.alternatives && plan.alternatives.length > 0 && <small>Comparing with {plan.alternatives.join(", ")}</small>}
         </span>
         <button type="button" className="button outline lc-query-edit" disabled={!plan && phase === "running"}
           onClick={() => { setDraft(plan?.query ?? item.name); setEditing(true); }}><Pencil size={14} />Edit</button>
@@ -339,32 +375,39 @@ function ModeRun({ item, request, mode, hidden, lists, onSaved, onCount, wishlis
       </div>}
     </AgentStatus>
 
-    {cheapest && <div className="lc-highlights">
-      <a className="lc-highlight cheapest" href={cheapest.url} target="_blank" rel="noreferrer">
-        <small>{mode === "used" ? "Lowest second-hand price" : mode === "similar"
-          ? (generic ? "Cheapest similar product" : "Cheapest variant") : "Cheapest"}</small>
-        <strong><AnimatedMoney minor={cheapestTotal} currency={cheapest.priceCurrency} /> <span>at {cheapest.store}</span></strong>
-        <span className="lc-highlight-note">{mode === "similar" && cheapest.variant ? cheapest.variant + " · " : ""}
-          {cheapest.shippingPaise ? "Incl. " + formatMoney(cheapest.shippingPaise, cheapest.priceCurrency) + " delivery · " : ""}{cheapestNote}</span>
+    {keep && <p className="lc-advice">Your cart is a good deal. No confirmed offer beat your current item price.</p>}
+    {lead && <div className="lc-highlights">
+      <a className="lc-highlight cheapest" href={lead.url} target="_blank" rel="noreferrer">
+        <small>{mode === "similar" ? "Best alternative" : priceLabel}</small>
+        <strong><AnimatedMoney minor={landedPaise(lead)} currency={currency} /> <span>at {lead.store}</span></strong>
+        <span className="lc-highlight-note">{difference(lead) || (lead.shippingPaise == null ? "Delivery cost unknown" : "Includes stated delivery")}</span>
       </a>
-      {mode === "exact" ? <div className={"lc-highlight fastest" + (fastest ? "" : " empty")}>
-        <small>Fastest delivery</small>
-        {fastest ? <>
-          <strong>{relativeDelivery(fastest.delivery)} <span>from {fastest.store}</span></strong>
-          <span className="lc-highlight-note"><AnimatedMoney minor={fastest.pricePaise} currency={fastest.priceCurrency} /> · as shown on the store page</span>
-        </> : <span className="lc-highlight-note">{phase === "running" ? "Looking for delivery dates…"
-          : "No store showed a delivery date without a delivery address."}</span>}
-      </div> : <div className="lc-highlight fastest empty">
-        <small>{mode === "used" ? "Before you buy" : generic ? "Similar products found" : "Variants found"}</small>
-        <span className="lc-highlight-note">{mode === "used"
-          ? "Second-hand listings change fast. Check the condition, warranty and seller before paying."
-          : generic ? `${sorted.length} ${sorted.length === 1 ? "product" : "products"} from ${
-            new Set(sorted.map(offer => offer.store)).size} ${new Set(sorted.map(offer => offer.store)).size === 1 ? "store" : "stores"}`
-          : `${new Set(sorted.map(offer => offer.variant ?? offer.title)).size} other ${sorted.length === 1 ? "option" : "options"} of this model`}</span>
+      {mode === "exact" && fastest && <a className="lc-highlight fastest" href={fastest.url} target="_blank" rel="noreferrer">
+        <small>Fastest delivery estimate</small>
+        <strong>{relativeDelivery(fastest.delivery, timeZone)} <span>from {fastest.store}</span></strong>
+        <span className="lc-highlight-note">At the store’s default location</span>
+      </a>}
+      {showListed && listed !== lead && <a className="lc-highlight" href={listed.url} target="_blank" rel="noreferrer">
+        <small>Lowest listed price</small>
+        <strong><AnimatedMoney minor={listed.pricePaise} currency={currency} /> <span>at {listed.store}</span></strong>
+        <span className="lc-highlight-note">Delivery cost unknown</span>
+      </a>}
+      {showTotal && <a className="lc-highlight" href={total.url} target="_blank" rel="noreferrer">
+        <small>Lowest confirmed total</small>
+        <strong><AnimatedMoney minor={landedPaise(total)} currency={currency} /> <span>at {total.store}</span></strong>
+        <span className="lc-highlight-note">Includes stated delivery</span>
+      </a>}
+      {mode === "used" && <div className="lc-highlight empty">
+        <small>Before you buy</small>
+        <span className="lc-highlight-note">Confirm the condition, warranty and seller before paying.</span>
       </div>}
     </div>}
+    {phase === "done" && !lead && offers.length > 0 && <p className="lc-advice">
+      No confirmed in-stock option yet. Check the details below before deciding.</p>}
+    {summary?.partial && <button type="button" className="lc-recheck"
+      onClick={() => setAttempt(value => value + 1)}>Retry incomplete search</button>}
 
-    {(offers.length > 1 || (offers.length && phase !== "running")) && <div className="lc-toolbar">
+    {(offers.length > 1 || (offers.length > 0 && phase !== "running")) && <div className="lc-toolbar">
       <span className="lc-toolbar-count"><AnimatedNumber value={offers.length} /> {offers.length === 1 ? "result" : "results"}
         {phase === "running" && " so far"}</span>
       <div className="lc-sort" role="group" aria-label="Sort results">
@@ -376,31 +419,41 @@ function ModeRun({ item, request, mode, hidden, lists, onSaved, onCount, wishlis
       </div>
     </div>}
 
-    <ul className="lc-results" aria-label="Results by store" aria-busy={phase === "running"}>
-      {ordered.map(offer => {
-        const when = relativeDelivery(offer.delivery);
+    {[...groups].map(([heading, entries]) => <section key={heading} className="lc-group">
+      <h3>{heading}</h3>
+      <ul className="lc-results" aria-label={heading} aria-busy={phase === "running"}>
+      {entries.map(offer => {
+        const when = relativeDelivery(offer.delivery, timeZone);
         const off = offer.mrpPaise ? Math.round((1 - offer.pricePaise / offer.mrpPaise) * 100) : 0;
         return <li key={offer.id} className={"product-card compare-card compare-offer-card lc-card" +
-          (offer === cheapest ? " is-cheapest" : "")}>
+          (offer === lead ? " is-cheapest" : "")}>
           <OfferImage src={offer.imageUrl} />
           <div className="product-copy">
             <span className="lc-badges">
-              {offer === cheapest && <span className="lc-badge cheapest">Cheapest</span>}
+              {offer === best && <span className="lc-badge cheapest">{mode === "similar" ? "Best alternative" : "Best overall"}</span>}
+              {offer === cheapest && <span className="lc-badge cheapest">{priceLabel}</span>}
               {offer === fastest && <span className="lc-badge fastest">Fastest</span>}
               {suspicious.has(offer.id) && <span className="lc-badge warning"
                 title="Much lower than the other stores and your cart. Fake shops often do this, so check the seller before paying.">
                 Unusually low price</span>}
-              {offer.condition !== "new" && <span className={"lc-badge " + offer.condition}>
-                {offer.condition === "used" ? "Used" : "Refurbished"}</span>}
+              {offer.condition !== "new" && <span className={"lc-badge " + offer.condition}
+                title={offer.conditionAssumed ? "This store doesn’t state a condition, and nothing on the page suggests a used item. Confirm before paying." : undefined}>
+                {offer.conditionAssumed ? "New (not stated)" : conditionLabel[offer.condition]}</span>}
               {offer.cartStore && mode === "exact" && <span className="lc-badge cart">{wishlisted ? "Wishlist store" : "Your cart store"}</span>}
             </span>
             <h3><a href={offer.url} target="_blank" rel="noreferrer" title={offer.title}>{offer.title}</a></h3>
             <p className="variant"><RetailerLogo url={offer.url} />{offer.store}{offer.seller && offer.seller.toLowerCase() !== offer.store.toLowerCase()
               && <span className="lc-seller"> · Sold by {offer.seller}</span>}</p>
+            {offer.verification && offer.evidenceUrl && <a className="lc-evidence" target="_blank"
+              href={offer.evidenceUrl} rel="noreferrer">{offer.verification} ↗</a>}
             {offer.rating && <p className="lc-rating" title="Rating from the store page's product data">
               <Star size={12} aria-hidden="true" /><strong>{offer.rating.value.toFixed(1)}</strong>
               <span>({ratingCount.format(offer.rating.count)} {offer.rating.count === 1 ? "rating" : "ratings"})</span></p>}
             {offer.variant && <p className="lc-variant">{offer.variant}</p>}
+            {offer.missing?.length ? <p className="lc-evidence">Check {offer.missing.join(", ")}</p> : null}
+            {offer.matched?.length ? <p className="lc-evidence">Matches {offer.matched.join(" · ")}</p> : null}
+            {offer.differences?.map(text => <p key={text} className="lc-evidence">{text}</p>)}
+            {offer.warranty && <p className="lc-evidence">{offer.warranty}</p>}
             {offer.location && <p className="lc-location"><MapPin size={12} aria-hidden="true" />{offer.location}</p>}
           </div>
           <div className="compare-price">
@@ -413,7 +466,10 @@ function ModeRun({ item, request, mode, hidden, lists, onSaved, onCount, wishlis
               <AnimatedMoney minor={landedPaise(offer)} currency={offer.priceCurrency} /> total</small>}
             {offer.offerPricePaise && <small className="lc-offer" title={"The page says: “" + offer.offerText + "”"}>
               With offers <AnimatedMoney minor={offer.offerPricePaise} currency={offer.priceCurrency} /></small>}
-            {offer.stock === "out_of_stock" && <small className="lc-stock">Out of stock</small>}
+            {offer.shippingPaise == null && <small>Delivery cost unknown</small>}
+            {difference(offer) && <small>{difference(offer)}</small>}
+            <small className={offer.stock === "in_stock" ? "" : "lc-stock"}>{stockLabel[offer.stock]}</small>
+            <small>Checked {clock.format(new Date(offer.checkedAt))}</small>
           </div>
           <p className={"compare-card-delivery" + (when ? " has-delivery" : "")}>
             {when ? <>Delivery · {when}<small>“{offer.deliveryText}” · store’s default location</small></>
@@ -428,6 +484,9 @@ function ModeRun({ item, request, mode, hidden, lists, onSaved, onCount, wishlis
           </div>
         </li>;
       })}
+      </ul>
+    </section>)}
+    {(!offers.length || (phase === "running" && offers.length < 3)) && <ul className="lc-results" aria-busy={phase === "running"}>
       {phase === "running" && offers.length < 3 && [0, 1, 2].slice(offers.length).map(index =>
         <li key={"skeleton-" + index} className="product-card compare-card lc-card lc-skeleton" aria-hidden="true">
           <span /><span /><span /><span />
@@ -436,15 +495,36 @@ function ModeRun({ item, request, mode, hidden, lists, onSaved, onCount, wishlis
         <p>{phase === "failed" ? failure?.message ?? unavailable : empty}</p>
         {phase === "done" && <button type="button" className="button outline"
           onClick={() => { setDraft(plan?.query ?? item.name); setEditing(true); }}><Pencil size={14} />Edit search</button>}
+        {phase === "done" && mode !== "similar" && <button type="button" className="button primary"
+          onClick={() => onTry("similar")}><Layers size={14} />See similar options</button>}
       </li>}
-    </ul>
+    </ul>}
+
+    {(resale.length > 0 || leads.length > 0) && <section className="lc-resale" aria-labelledby={"lc-more-" + mode}>
+      <h3 id={"lc-more-" + mode}>More places to look</h3>
+      {resale.length > 0 && <>
+        <p>Some resale sites only show listings to signed-in people, so the agent can’t check them all. These open in your browser.</p>
+        <div className="lc-resale-sites">
+          {resale.map(site => <a key={site.name} className="button outline" href={site.url} target="_blank" rel="noreferrer">
+            {site.name}<ArrowUpRight size={14} aria-hidden="true" /></a>)}
+        </div>
+      </>}
+      {leads.length > 0 && <>
+        <h4>Found but not checked</h4>
+        <p>These stores didn’t let the agent open the page. Check the price{mode === "used" ? ", condition" : ""} and stock there.</p>
+        <ul>{leads.map(lead => <li key={lead.url}>
+          <a href={lead.url} target="_blank" rel="noreferrer">{lead.title}</a>
+          <small>{lead.store}</small>
+        </li>)}</ul>
+      </>}
+    </section>}
 
     <footer className="lc-footnote">
       <Info size={14} aria-hidden="true" />
       <p>{phase === "done" && run.finishedAt ? `Read from each page at ${clock.format(summary?.cachedAt
           ? new Date(summary.cachedAt) : run.finishedAt)}, as a signed-out shopper at the store’s default location. `
         : "Prices are read as a signed-out shopper at each store’s default location. "}
-        Account offers and delivery to your address can differ.{" "}
+        Prices are for one item. Account offers, local taxes and delivery to your address can differ.{" "}
         {mode === "used" ? "Check the condition, seller and price before you pay." : "Confirm at checkout."}
         {phase === "done" && summary?.cachedAt && <>{" "}<button type="button" className="lc-recheck"
           onClick={() => setAttempt(value => value + 1)}>Check prices again</button></>}</p>
@@ -452,19 +532,29 @@ function ModeRun({ item, request, mode, hidden, lists, onSaved, onCount, wishlis
   </div>;
 }
 
+const choices = [
+  { id: "exact", icon: ScanLine, name: "Same product", hint: "Compare new listings for this exact model and variant." },
+  { id: "similar", icon: Layers, name: "Something similar", hint: "Find alternatives with a similar fit, purpose or features." },
+  { id: "used", icon: RefreshCw, name: "Second-hand", hint: "Check used, renewed and refurbished options." },
+] as const;
+
 export function PriceComparison({ item, request, lists, onSaved, onClose, wishlisted }: {
   item: Item; request: ComparisonInput; lists: SavedList[]; onSaved: () => Promise<void> | void; onClose: () => void; wishlisted: boolean;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [mode, setMode] = useState<ComparisonMode>("exact");
+  const [mode, setMode] = useState<ComparisonMode | null>(null);
   // A tab's search starts the first time it's opened and keeps its results while you switch tabs.
-  const [started, setStarted] = useState<ComparisonMode[]>(["exact"]);
+  const [started, setStarted] = useState<ComparisonMode[]>([]);
   const [counts, setCounts] = useState<Partial<Record<ComparisonMode, number | null>>>({});
   const tabs = useRef<Partial<Record<ComparisonMode, HTMLButtonElement | null>>>({});
 
   useEffect(() => {
     if (dialog.current && !dialog.current.open) dialog.current.showModal();
   }, []);
+
+  useEffect(() => {
+    if (mode) tabs.current[mode]?.focus();
+  }, [mode]);
 
   const onCount = useMemo(() => (which: ComparisonMode, count: number | null) =>
     setCounts(current => current[which] === count ? current : { ...current, [which]: count }), []);
@@ -484,19 +574,28 @@ export function PriceComparison({ item, request, lists, onSaved, onClose, wishli
     tabs.current[next]?.focus();
   }
 
-  return <dialog ref={dialog} className="product-details price-comparison live-compare"
-    aria-labelledby="live-compare-title" onClose={onClose}>
+  return <dialog ref={dialog} className={"product-details price-comparison live-compare" + (mode ? "" : " lc-choosing")}
+    aria-labelledby={mode ? "live-compare-title" : "lc-question"} onClose={onClose}>
     <header className="lc-head">
       <ProductThumbnail item={item} />
       <div>
         <h2 id="live-compare-title">{item.name}</h2>
         <p>{item.variant && <>{item.variant} · </>}In your {retailerName(request.store)} {wishlisted ? "wishlist" : "cart"}
-          {item.pricePaise !== null && <> · <strong><AnimatedMoney minor={item.pricePaise} currency={item.priceCurrency} /></strong></>}</p>
+          {item.pricePaise !== null && <> · <strong><AnimatedMoney minor={item.pricePaise} currency={item.priceCurrency ?? storeCurrency(request.store)} /></strong></>}</p>
       </div>
       <button type="button" className="icon-button" aria-label="Close price comparison"
         onClick={() => dialog.current?.close()}><X size={20} /></button>
     </header>
 
+    {!mode ? <section className="lc-choices">
+      <h3 id="lc-question">What are you looking for?</h3>
+      {choices.map(({ id, icon: Icon, name, hint }) =>
+        <button key={id} type="button" onClick={() => open(id)} aria-label={name} aria-describedby={"hint-" + id}>
+          <span className="lc-choice-icon"><Icon size={21} aria-hidden="true" /></span>
+          <span><strong>{name}</strong><small id={"hint-" + id}>{hint}</small></span>
+          <ArrowRight size={17} aria-hidden="true" />
+        </button>)}
+    </section> : <>
     <div className="lc-tabs" role="tablist" aria-label="What to search for" onKeyDown={keyNav}
       style={{ "--tab": modes.findIndex(entry => entry.id === mode) } as React.CSSProperties}>
       {modes.map(entry => {
@@ -515,6 +614,7 @@ export function PriceComparison({ item, request, lists, onSaved, onClose, wishli
 
     {modes.filter(entry => started.includes(entry.id)).map(entry =>
       <ModeRun key={entry.id} item={item} request={request} mode={entry.id} hidden={mode !== entry.id}
-        lists={lists} onSaved={onSaved} onCount={onCount} wishlisted={wishlisted} />)}
+        lists={lists} onSaved={onSaved} onCount={onCount} onTry={open} wishlisted={wishlisted} />)}
+    </>}
   </dialog>;
 }

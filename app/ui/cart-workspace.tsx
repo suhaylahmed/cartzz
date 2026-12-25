@@ -3,9 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowRight, ArrowUpRight, CalendarDays, ChevronDown, Heart, History, LayoutGrid, List, Loader2, Monitor,
   Pause, Search, ShoppingBag, X } from "lucide-react";
-import { athleticStoreIds, cartUrl, type Cart, flipkartProductSearch, groupCarts, marketplaceStoreIds, type Item, retailerName, storeBrand, storeCurrency, storeLogo, type CartStore, type StoreId } from "@/lib/cart";
+import { athleticStoreIds, cartUrl, type Cart, flipkartProductSearch, groupCarts, marketplaceStoreIds, type Item, retailerName, retailerProductUrl, storeBrand, storeCurrency, storeLogo, type CartStore, type StoreId } from "@/lib/cart";
 import { AnimatedMoney, AnimatedNumber } from "@/components/ui/number-flow";
 import { deliveryLabel } from "@/lib/delivery";
+import { cartTotals } from "@/lib/money";
 import { comparisonStore, type ComparisonInput } from "@/lib/comparison";
 import type { SavedList } from "@/lib/saved";
 import { DealsButton } from "./deals-button";
@@ -60,7 +61,8 @@ function sortItems(items: Product[], sort: Sort, today: string) {
   }
   const priceOrder = (item: Item) => item.pricePaise === null ? Number.MAX_SAFE_INTEGER
     : sort === "price-low" ? item.pricePaise : -item.pricePaise;
-  return items.slice().sort((a, b) => storeCurrency(a.store).localeCompare(storeCurrency(b.store)) || priceOrder(a.item) - priceOrder(b.item));
+  return items.slice().sort((a, b) => (a.item.priceCurrency ?? storeCurrency(a.store)).localeCompare(b.item.priceCurrency ?? storeCurrency(b.store)) ||
+    priceOrder(a.item) - priceOrder(b.item));
 }
 
 function RetailerLink({ store }: { store: CartStore }) {
@@ -70,7 +72,9 @@ function RetailerLink({ store }: { store: CartStore }) {
 }
 
 function productDestination(item: Item, store: CartStore) {
-  if (item.url) return { href: item.url, search: false };
+  // The server validates synced URLs, including local storefront URLs in demo mode.
+  const href = item.url ?? retailerProductUrl(item, store);
+  if (href) return { href, search: false };
   if (store === "flipkart") return { href: flipkartProductSearch(item.name), search: true };
   return null;
 }
@@ -103,13 +107,20 @@ function ProductCard({ item, store, today, onDetails, onCompare }: Product & { t
         <ArrowRight size={15} className="delivery-arrow" aria-hidden="true" />
       </button>
     </div>
-    {onCompare && <ProductDeals name={item.name} onCompare={onCompare} />}
+    <ProductActions item={item} store={store} onCompare={onCompare} />
   </li>;
 }
 
-function ProductDeals({ name, onCompare }: { name: string; onCompare: () => void }) {
+function ProductActions({ item, store, onCompare }: Product & { onCompare?: () => void }) {
+  const destination = productDestination(item, store);
   return <div className="product-actions">
-    <DealsButton className="compare-action" onClick={onCompare} label={"Find better deals for " + name} />
+    {destination && !destination.search
+      ? <a className="button outline product-open" href={destination.href} target="_blank" rel="noreferrer"
+          aria-label={`View product on ${retailerName(store)} — ${item.name}`}>
+          View product <ArrowUpRight size={15} aria-hidden="true" />
+        </a>
+      : <button type="button" className="button product-open" disabled>Product link unavailable</button>}
+    {onCompare && <DealsButton onClick={onCompare} productName={item.name} />}
   </div>;
 }
 
@@ -121,7 +132,7 @@ function WishlistCard({ item, store, onCompare }: Product & { onCompare?: () => 
       <ProductTitle item={item} store={store} />
       <p className="product-meta"><strong>{unitPrice(item)}</strong></p>
     </div>
-    {onCompare && <ProductDeals name={item.name} onCompare={onCompare} />}
+    <ProductActions item={item} store={store} onCompare={onCompare} />
   </li>;
 }
 
@@ -135,6 +146,7 @@ function AddingCard({ item, store }: { item: Item; store: CartStore }) {
       <p className="adding-note" role="status"><Loader2 size={15} aria-hidden="true" />
         Added on {retailerName(store)}. Syncing details…</p>
     </div>
+    <ProductActions item={item} store={store} />
   </li>;
 }
 
@@ -158,8 +170,7 @@ function ProductDetails({ product, syncedAt, onClose, onCompare }: { product: Pr
       <div><dt>Expected delivery</dt><dd className={item.delivery ? "has-delivery" : undefined}>{deliveryLabel(item.delivery)}</dd></div>
       {syncedAt && <div><dt>Cart last seen</dt><dd>{timestamp.format(new Date(syncedAt))} IST</dd></div>}
     </dl>
-    {onCompare && <DealsButton className="compare-detail-action" onClick={onCompare}
-      label={"Find better deals for " + item.name} />}
+    {onCompare && <DealsButton className="compare-detail-action" onClick={onCompare} productName={item.name} />}
     {destination ? <a href={destination.href} target="_blank" rel="noreferrer" className="button primary">
       {destination.search ? "Search Flipkart" : "View on " + retailerName(store)} <ArrowUpRight size={17} />
     </a> : <RetailerLink store={store} />}
@@ -174,7 +185,7 @@ function StoreSection({ brand, items, wishlisted, pending, updating, layout, bus
 }) {
   const [hasOpened, setHasOpened] = useState(false);
   const { store, carts } = brand;
-  const active = carts.filter(cart => cart.items.length);
+  const active = carts.filter(cart => cart.items.length || cart.wishlisted.length);
   const latest = active.reduce((a, b) => (a.syncedAt ?? "") >= (b.syncedAt ?? "") ? a : b);
   const enabled = carts.some(cart => cart.available && cart.enabled);
   const available = active.some(cart => cart.available);
@@ -186,8 +197,7 @@ function StoreSection({ brand, items, wishlisted, pending, updating, layout, bus
   const panelId = "items-" + store;
   const summaryId = "summary-" + store;
   const statusId = "status-" + store;
-  const units = active.flatMap(cart => cart.items).reduce((total, item) => total + item.quantity, 0);
-  const priced = active.every(cart => cart.items.every(item => item.pricePaise !== null));
+  const { units, unpricedUnits, subtotal } = cartTotals(active);
   const lastSeen = latest.syncedAt ? "Last seen " + timestamp.format(new Date(latest.syncedAt)) + " IST"
     : "Waiting for the first cart sync";
   const state = <span className={"state " + status.tone} id={statusId}><i />{status.name}</span>;
@@ -201,9 +211,9 @@ function StoreSection({ brand, items, wishlisted, pending, updating, layout, bus
       aria-label={name + (wishlisted.length ? " cart and wishlist items" : " cart items")}>
       {pending.map(product => <AddingCard key={"adding:" + product.store + ":" + product.item.key} {...product} />)}
       {items.map(product => <ProductCard key={product.store + ":" + product.item.key} {...product} today={today} onDetails={() => onDetails(product)}
-        onCompare={() => onCompare(product)} />)}
+        onCompare={comparisonStore.safeParse(product.store).success ? () => onCompare(product) : undefined} />)}
       {wishlisted.map(product => <WishlistCard key={"wishlist:" + product.store + ":" + product.item.key} {...product}
-        onCompare={() => onCompare(product, true)} />)}
+        onCompare={comparisonStore.safeParse(product.store).success ? () => onCompare(product, true) : undefined} />)}
     </ul> : null}
     {enabled && <footer className="store-footer">
       <span>{attention ? "Showing the last observed items. Open the retailer’s cart to refresh."
@@ -224,10 +234,9 @@ function StoreSection({ brand, items, wishlisted, pending, updating, layout, bus
             {wishlisted.length > 0 && <span className="cart-wishlist-count"><AnimatedNumber value={wishlisted.length} /> wishlisted</span>}
           </span>
           <span className="cart-disclosure-metric"><small>Est. subtotal</small>
-            <strong>{priced ? active.map((cart, index) => <span key={cart.store}>
+            <strong>{!unpricedUnits ? subtotal.map(({ amount, currency }, index) => <span key={currency}>
               {index > 0 && " · "}<AnimatedMoney
-                minor={cart.items.reduce((total, item) => total + item.pricePaise! * item.quantity, 0)}
-                currency={storeCurrency(cart.store)} minimumFractionDigits={storeCurrency(cart.store) === "INR" ? 2 : 0} />
+                minor={amount} currency={currency} minimumFractionDigits={currency === "INR" ? 2 : 0} />
             </span>) : "Unavailable"}</strong>
           </span>
         </span>
@@ -273,12 +282,13 @@ export function CartWorkspace({ carts, adding = [], filter, paired, busy, savedL
     setDetails(null);
     setComparison({ item, request: { itemKey: item.key, store: eligible.data }, wishlisted });
   }
-  const brands = groupCarts(carts).filter(brand => brand.lines > 0 && (filter === "all" || brand.store === filter))
+  const groups = groupCarts(carts);
+  const brands = groups.filter(brand => (brand.lines > 0 || brand.carts.some(cart => cart.wishlisted.length > 0)) && (filter === "all" || brand.store === filter))
     .sort((a, b) => cartOrder(a.store) - cartOrder(b.store) || retailerName(a.store).localeCompare(retailerName(b.store)));
   const scoped = brands.flatMap(brand => brand.carts);
   const totalUnits = scoped.reduce((sum, cart) => sum + cart.items.reduce((qty, item) => qty + item.quantity, 0), 0);
   const hasProducts = scoped.some(cart => cart.items.length > 0 || cart.wishlisted.length > 0);
-  const tracking = brands.filter(brand => brand.carts.some(cart => cart.available && cart.enabled)).length;
+  const tracking = groups.filter(brand => brand.carts.some(cart => cart.available && cart.enabled)).length;
   const today = indiaDay.format(new Date());
   const needle = hasProducts ? query.trim().toLocaleLowerCase("en-IN") : "";
   const accordion = filter === "all" && !needle;
@@ -428,10 +438,12 @@ export function CartWorkspace({ carts, adding = [], filter, paired, busy, savedL
         onDetails={showDetails} />)}</div>
       : <section className="empty-state cart-empty">
         {scoped.length ? <Search size={32} strokeWidth={1.4} /> : <ShoppingBag size={32} strokeWidth={1.4} />}
-        <h2>{scoped.length ? "No matching products" : paired ? "Choose a retailer to start" : "Bring your carts into Cartfolio"}</h2>
+        <h2>{scoped.length ? "No matching products" : tracking ? "No cart items synced yet" :
+          paired ? "Choose a retailer to start" : "Bring your carts into Cartfolio"}</h2>
         <p>{scoped.length ? "Try a different product, variant, or retailer name."
-          : paired ? "Open Cartfolio in Chrome and enable a retailer. Your items will appear here when it syncs."
-            : "Pair the extension in desktop Chrome, then choose the retailers you want to track."}</p>
+          : tracking ? "Open a cart on an enabled retailer’s site to sync its current items."
+          : paired ? "Open Cartfolio in Chrome or Brave and enable a retailer to sync its cart."
+            : "Pair the extension in desktop Chrome to start syncing supported retailers."}</p>
         {scoped.length ? <button className="button outline" onClick={() => { setQuery(""); search.current?.focus(); }}>Clear search</button>
           : !paired && <button className="button primary" onClick={onConnect}>See pairing steps <ArrowRight size={17} /></button>}
       </section>}

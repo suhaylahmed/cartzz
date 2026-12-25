@@ -3,11 +3,12 @@ import { copyFile, cp, mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import sharp from "sharp";
 import { storeIds, storePermissionPatterns } from "../lib/cart.ts";
+import { defaultWebStores, webPermissionPatterns } from "../lib/web-stores.ts";
 
 const production = process.argv.includes("--production");
 const fixtures = process.argv.includes("--fixtures");
 const localPilot = !production && !fixtures;
-const version = "0.5.0";
+const version = "0.7.3";
 if (production && fixtures) throw new Error("Select either production or fixtures.");
 const origin = new URL(process.env.CARTFOLIO_ORIGIN || "http://127.0.0.1:3000");
 if (origin.pathname !== "/" || origin.search || origin.hash || origin.username || origin.password) {
@@ -20,9 +21,9 @@ if (production ? origin.protocol !== "https:" || !!origin.port
 // Keep the original unpacked directory so an installed pilot can reload and keep its pairing.
 const output = resolve(process.env.CARTFOLIO_EXTENSION_DIR || "extension-dist/" + (production ? "production" : fixtures ? "fixtures" : "demo"));
 await mkdir(output, { recursive: true });
-// "https://*/*" is optional: it shows no install warning, and lets "Track this store" ask Chrome for one
-// shop's site at a time.
-const storePermissions = fixtures ? [] : [...storeIds.flatMap(storePermissionPatterns), "https://*/*"];
+const storePermissions = fixtures ? [] : [...new Set([
+  ...storeIds.flatMap(storePermissionPatterns), ...defaultWebStores.flatMap(webPermissionPatterns)
+])];
 const manifest = {
   manifest_version: 3, version, minimum_chrome_version: "120", incognito: "not_allowed",
   name: production ? "Cartfolio" : fixtures ? "Cartfolio Fixtures" : "Cartfolio",
@@ -30,9 +31,9 @@ const manifest = {
   action: { default_popup: "popup.html", default_icon: "icon.png" },
   icons: { 16: "icon-16.png", 48: "icon-48.png", 128: "icon.png" },
   background: { service_worker: "worker.js", type: "module" },
-  permissions: ["storage", "scripting", "alarms", "activeTab"],
-  host_permissions: [origin.protocol + "//" + origin.hostname + "/*"],
-  ...(storePermissions.length ? { optional_host_permissions: storePermissions } : {}),
+  permissions: ["storage", "scripting", "alarms"],
+  // The on-page invitation must work before the shopper clicks the toolbar or adds a retailer.
+  host_permissions: [origin.protocol + "//" + origin.hostname + "/*", ...storePermissions, ...(fixtures ? [] : ["https://*/*"])],
   ...(localPilot ? { commands: { "enable-amazon-india": {
     suggested_key: { default: "Ctrl+Shift+Y" }, description: "Enable Amazon cart capture"
   } } } : {})
@@ -46,7 +47,7 @@ const define = {
 await Promise.all([
   build({ entryPoints: ["extension/worker.ts", "extension/popup.ts"], outdir: output,
     bundle: true, format: "esm", platform: "browser", target: "chrome120", minify: production, define }),
-  build({ entryPoints: ["extension/content.ts", "extension/reader-shim.ts"], outdir: output,
+  build({ entryPoints: ["extension/content.ts", "extension/reader-shim.ts", "extension/store-discovery.ts"], outdir: output,
     bundle: true, format: "iife", platform: "browser", target: "chrome120", minify: production, define }),
   writeFile(resolve(output, "manifest.json"), JSON.stringify(manifest, null, 2)),
   ...["popup.html", "popup.css"].map(file => copyFile("extension/" + file, resolve(output, file))),

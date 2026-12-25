@@ -64,10 +64,22 @@ li.is-unavailable strong { color: var(--muted); }
 li.group-label { min-height: 0; padding: 8px 14px 6px; background: var(--surface-sunken); color: var(--subtle); font-size: 11px; font-weight: 700;
   letter-spacing: .03em; text-transform: uppercase; }
 span.retailer-logo.monogram { background: var(--ink-soft, #2a3241); color: var(--white); border-color: transparent; }
-.track-card { display: flex; align-items: center; gap: 12px; margin-top: 14px; padding: 12px 14px; border: 1px solid var(--blue-line);
-  border-radius: 16px; background: var(--blue-tint); }
-.track-card .state { color: var(--blue-ink); }
-.small-cta { min-height: 34px; padding: 6px 12px; font-size: 12.5px; }
+#primary-stores { display: grid; gap: 8px; margin-top: 10px; }
+.primary-store { position: relative; background: var(--white); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+.primary-store summary { display: flex; align-items: center; gap: 12px; min-height: 58px; padding: 10px 76px 10px 14px;
+  cursor: pointer; list-style: none; }
+.primary-store summary::-webkit-details-marker { display: none; }
+.primary-store summary::after { content: ""; width: 7px; height: 7px; margin-right: 3px;
+  border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); }
+.primary-store details[open] summary::after { transform: rotate(225deg); }
+.retailer-switch { position: absolute !important; inset: 16px 14px auto auto; }
+.primary-store ul { margin: 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; box-shadow: none; }
+.primary-store li { min-height: 42px; gap: 8px; justify-content: space-between; font-size: 13px; }
+.cart-link { color: var(--blue-ink); font-size: 12px; font-weight: 650; white-space: nowrap; }
+.discovery-option { display: flex; align-items: start; gap: 9px; margin: 14px 0; padding: 10px 12px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--white); text-align: left; font-size: 12px; }
+.discovery-option small { display: block; color: var(--muted); font-size: 11.5px; }
+#discovery-toggle { flex: none; min-height: 32px; padding: 5px 8px; font-size: 12px; align-self: center; }
 
 /* Toggle switch */
 .switch { position: relative; flex: none; width: 44px; height: 26px; min-height: 0; padding: 0; border: 0; border-radius: 99px; cursor: pointer;

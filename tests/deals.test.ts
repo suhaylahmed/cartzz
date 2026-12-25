@@ -5,7 +5,7 @@ import { byRating, landedPaise, rankDeals, unusuallyLow } from "../lib/deals";
 
 function offer(id: string, rupees: number, changes: Partial<LiveOffer> = {}): LiveOffer {
   return {
-    id, store: id, host: id + ".example", title: "Acme Phone X", url: `https://${id}.example/p/1`, imageUrl: null,
+    id, match: "confirmed", store: id, host: id + ".example", title: "Acme Phone X", url: `https://${id}.example/p/1`, imageUrl: null,
     pricePaise: rupees * 100, priceCurrency: "INR", mrpPaise: null, stock: "in_stock", delivery: null,
     deliveryText: null, via: "http", cartStore: false, checkedAt: "2026-11-29T10:00:00Z", condition: "new",
     variant: null, location: null, offerPricePaise: null, offerText: null, shippingPaise: null, shippingText: null,
@@ -56,4 +56,73 @@ test("top rated trusts ratings with many reviews over a few perfect ones, and pu
   const solid = offer("solid", 950, { rating: { value: 4.4, count: 10_000 } });
   const none = offer("none", 800);
   assert.deepEqual([few, none, many, solid].sort(byRating).map(entry => entry.id), ["solid", "many", "few", "none"]);
+});
+
+test("eligibility excludes uncertain evidence and non-purchasable inventory across all recommendations", () => {
+  const options = [
+    offer("unknown", 810, { stock: "unknown" }), offer("not-new", 820, { condition: "unknown" }),
+    offer("ambiguous", 830, { match: "needs_confirmation" }), offer("pre", 840, { stock: "preorder" }),
+    offer("back", 850, { stock: "backorder" }), offer("old", 860, { match: undefined }),
+    offer("missing", 870, { missing: ["size"] }), offer("used", 880, { condition: "used" }),
+  ];
+  const r = rankDeals(options, 1_000_00, "exact");
+  assert.equal(r.cheapest, undefined);
+  assert.equal(r.best, undefined);
+  assert.deepEqual(r.recommended, []);
+  assert.equal(rankDeals(options, null, "used").cheapest?.id, "used");
+});
+
+test("separates unknown delivery from a confirmed total and requires evidence for best overall", () => {
+  const listed = offer("listed", 900);
+  const shipped = offer("shipped", 925, { shippingPaise: 1000, seller: "A shop" });
+  const r = rankDeals([listed, shipped], 100_000, "exact");
+  assert.equal(r.listed, listed);
+  assert.equal(r.total, shipped);
+  assert.equal(r.cheapest, shipped);
+  assert.equal(r.best, undefined);
+  const vetted = { ...shipped, verification: "Vetted retailer" as const, evidenceUrl: "https://shop.example/about" };
+  assert.equal(rankDeals([vetted], null, "exact").best, vetted);
+  assert.equal(rankDeals([listed], null, "exact").total, undefined);
+});
+
+test("similar ranks fit ahead of sticker price and diversifies the first five", () => {
+  const matches = ["A", "B", "C", "D", "E", "F"].map((id, i) => offer(id, 1000 + i, {
+    family: i < 3 ? "family" : id, coverage: 1, functional: 1
+  }));
+  const unrelated = offer("low", 50, { coverage: 0, functional: 0.6 });
+  const r = rankDeals([unrelated, ...matches], 110_000, "similar");
+  assert.equal(r.best?.id, "A");
+  assert.equal(r.recommended.slice(0, 5).filter(o => o.family === "family").length, 2);
+  assert.equal(r.recommended.length, 7);
+});
+
+test("an unstated condition counts as new only when the agent found no sign of second-hand stock", () => {
+  const assumed = offer("assumed", 900, { condition: "unknown", conditionAssumed: true });
+  const unclear = offer("unclear", 800, { condition: "unknown" });
+  const used = offer("used", 700, { condition: "used", conditionAssumed: true });
+  assert.equal(rankDeals([assumed, unclear, used, offer("new", 950)], 1_000_00, "exact").cheapest, assumed);
+  assert.equal(rankDeals([assumed], null, "used").cheapest, undefined);
+});
+
+test("a much cheaper listing leads even when its delivery cost is unknown", () => {
+  const shipped = offer("shipped", 500, { shippingPaise: 0 });
+  const listed = offer("listed", 350);
+  const r = rankDeals([shipped, listed], 400 * 100, "exact");
+  assert.equal(r.cheapest, listed);
+  assert.equal(r.total, shipped);
+  assert.equal(rankDeals([shipped, offer("close", 470)], 400 * 100, "exact").cheapest, shipped);
+});
+
+test("a deep cut from a store that doesn't state the condition is flagged sooner", () => {
+  const others = [offer("a", 1_000), offer("b", 1_000)];
+  const at = (rupees: number, conditionAssumed: boolean) => unusuallyLow([...others,
+    offer("x", rupees, conditionAssumed ? { condition: "unknown", conditionAssumed } : {})], null, "exact").has("x");
+  assert.deepEqual([at(600, true), at(700, true), at(600, false)], [true, false, false]);
+});
+
+test("the best alternative is one that beats the cart price when a suitable one does", () => {
+  const closer = offer("closer", 1_500, { coverage: 1, functional: 1 });
+  const cheaper = offer("cheaper", 800, { coverage: 0.2, functional: 1 });
+  assert.equal(rankDeals([closer, cheaper], 1_000 * 100, "similar").best, cheaper);
+  assert.equal(rankDeals([closer], 1_000 * 100, "similar").best, closer);
 });

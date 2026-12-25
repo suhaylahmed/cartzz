@@ -7,25 +7,29 @@ import { z } from "zod";
 export type WebStoreId = `web:${string}`;
 const domainPattern = /^(?=.{3,80}$)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/;
 export const webDomainSchema = z.string().regex(domainPattern);
-export const webStoreId = z.string().refine((value): value is WebStoreId =>
-  value.startsWith("web:") && domainPattern.test(value.slice(4)));
+export const webStoreId = z.custom<WebStoreId>(isWebStore);
 
 export function isWebStore(store: unknown): store is WebStoreId {
-  return typeof store === "string" && store.startsWith("web:") && domainPattern.test(store.slice(4));
+  if (typeof store !== "string" || !store.startsWith("web:")) return false;
+  const [domain, market, rest] = store.slice(4).split("~");
+  return rest === undefined && domainPattern.test(domain) && (market === undefined || /^[a-z]{2}$/.test(market));
 }
 
 export function webDomain(store: WebStoreId) {
-  return store.slice(4);
+  return store.slice(4).split("~")[0];
 }
 
-export const maxWebStores = 60;
+export const webMarket = (store: WebStoreId) => store.split("~")[1];
+
+export const maxWebStores = 120;
 
 // Public suffixes with more than one label that shoppers commonly meet. Anything else uses its last two labels.
 const multiLabelSuffixes = new Set([
   "co.in", "net.in", "org.in", "firm.in", "gen.in", "ind.in", "co.uk", "org.uk", "me.uk", "com.au", "net.au",
   "co.nz", "co.jp", "ne.jp", "co.kr", "com.cn", "com.hk", "com.tw", "com.sg", "com.my", "com.ph", "co.id",
   "co.th", "com.vn", "com.br", "com.mx", "com.ar", "com.co", "com.pe", "com.tr", "com.sa", "com.eg", "co.za",
-  "com.ng", "co.ke", "com.pk", "com.bd", "com.np", "com.lk", "co.il", "com.ua", "com.pl"
+  "com.ng", "co.ke", "com.pk", "com.bd", "com.np", "com.lk", "co.il", "com.ua", "com.pl", "com.be",
+  "co.cr", "com.gt", "com.sv", "com.hn", "com.ni"
 ]);
 
 export function registrableDomain(hostname: string): string | null {
@@ -42,7 +46,9 @@ export function webStoreFor(input: string): WebStoreId | undefined {
     const url = new URL(input);
     if (url.protocol !== "https:" || url.port || url.username || url.password) return undefined;
     const domain = registrableDomain(url.hostname);
-    return domain ? `web:${domain}` : undefined;
+    if (!domain) return undefined;
+    const market = storefrontMarket(url, domain);
+    return market && market !== sharedStorefronts[domain]?.defaultMarket ? `web:${domain}~${market}` : `web:${domain}`;
   } catch { return undefined; }
 }
 
@@ -51,6 +57,9 @@ export function onDomain(hostname: string, domain: string) {
 }
 
 export function webPermissionPatterns(store: WebStoreId) {
+  const entry = allWebStorefronts.find(entry => catalogStoreId(entry) === store);
+  if (entry) return [...new Set(entry.hosts.flatMap(host =>
+    (host.startsWith("www.") ? [host, host.slice(4)] : [host]).map(name => "https://" + name + "/*")))];
   const domain = webDomain(store);
   return ["https://" + domain + "/*", "https://*." + domain + "/*"];
 }
@@ -69,7 +78,7 @@ export function cleanStoreName(name: unknown, domain: string) {
   return best && best.length <= 60 ? best : prettyDomain(domain);
 }
 
-const keepProductParams = new Set(["variant", "pid", "sku", "skuid", "id", "productid", "itemid", "goods_id", "sku_id"]);
+const keepProductParams = new Set(["variant", "var", "pid", "sku", "skuid", "id", "productid", "itemid", "goods_id", "sku_id"]);
 
 export function webProductUrl(input: string | null | undefined, domain: string): string | null {
   if (!input) return null;
@@ -93,7 +102,9 @@ const imageCdns = [
   /\.sdlcdn\.com$/, /\.fcglcdn\.com$/, /\.mediadecathlon\.com$/, /^cdn\.grofers\.com$/, /\.bbassets\.com$/, /\.nooncdn\.com$/,
   /\.costco-static\.com$/, /^m\.media-amazon\.com$/, /\.wixstatic\.com$/, /\.squarespace-cdn\.com$/, /\.bigcommerce\.com$/,
   /^i\d\.wp\.com$/, /^res\.cloudinary\.com$/, /\.kwcdn\.com$/, /^assets\.ajio\.com$/, /^rukminim?\d*\.flixcart\.com$/,
-  /\.gumlet\.io$/, /\.imagekit\.io$/, /\.cdn\.storyblok\.com$/
+  /\.gumlet\.io$/, /\.imagekit\.io$/, /\.cdn\.storyblok\.com$/, /^i\.ebayimg\.com$/,
+  /^(?:images-(?:na|eu|fe)\.ssl-images-amazon\.com|(?:ecx|images)\.images-amazon\.com)$/,
+  /^static\.nike\.com$/, /^images\.puma\.com$/
 ];
 const keepImageParams = new Set(["v", "width", "w", "h", "height", "wid", "hei", "fmt", "qlt", "format"]);
 
@@ -162,7 +173,9 @@ export type DomRecipe = z.infer<typeof domRecipe>;
 export type JsonRecipe = z.infer<typeof jsonRecipe>;
 export type Recipe = z.infer<typeof recipeSchema>;
 
-export type WebGroup = "india-retail" | "india-quick" | "global";
+export type WebGroup = "india-retail" | "india-quick" | "global" | "regional";
+export const regionalRetailers = ["walmart", "target"] as const;
+export type RegionalRetailer = typeof regionalRetailers[number];
 export type WebCatalogEntry = {
   domain: string; name: string; currency: string; group: WebGroup;
   /** Absolute cart URL on the store. */
@@ -171,12 +184,25 @@ export type WebCatalogEntry = {
   hosts: string[];
   /** The cart page is a drawer or needs a delivery location set by the shopper. */
   needsLocation?: boolean;
+  market?: string;
+  logo?: string;
+  primary?: RegionalRetailer;
 };
 
 export function catalogEntry(store: WebStoreId | string): WebCatalogEntry | undefined {
-  const domain = store.startsWith("web:") ? store.slice(4) : store;
-  return webCatalog.find(entry => entry.domain === domain);
+  const id = store.startsWith("web:") ? store : "web:" + store;
+  const known = allWebStorefronts.find(entry => catalogStoreId(entry) === id);
+  if (known || !isWebStore(id)) return known;
+  const market = webMarket(id);
+  const domain = webDomain(id);
+  const region = market && sharedStorefronts[domain];
+  if (!region || !market || (domain === "noon.com" && !["ae", "sa", "eg"].includes(market))) return undefined;
+  return { domain, market, name: `${region.name} ${marketName(market)}`, currency: marketCurrency(market) ?? "USD",
+    group: "regional", cart: region.cart(market), hosts: [new URL(region.cart(market)).hostname], logo: region.logo };
 }
+
+export const catalogStoreId = (entry: WebCatalogEntry): WebStoreId =>
+  `web:${entry.domain}${entry.market ? "~" + entry.market : ""}`;
 
 export function webCartUrl(store: WebStoreId) {
   return catalogEntry(store)?.cart ?? "https://www." + webDomain(store) + "/cart";
@@ -201,8 +227,8 @@ export const webCatalog: WebCatalogEntry[] = [
   { domain: "swiggy.com", name: "Swiggy Instamart", currency: "INR", group: "india-quick", cart: "https://www.swiggy.com/instamart/checkout", hosts: ["www.swiggy.com"], needsLocation: true },
   { domain: "bigbasket.com", name: "BigBasket", currency: "INR", group: "india-quick", cart: "https://www.bigbasket.com/basket/", hosts: ["www.bigbasket.com"], needsLocation: true },
   // Global
-  { domain: "walmart.com", name: "Walmart", currency: "USD", group: "global", cart: "https://www.walmart.com/cart", hosts: ["www.walmart.com"] },
-  { domain: "target.com", name: "Target", currency: "USD", group: "global", cart: "https://www.target.com/cart", hosts: ["www.target.com"] },
+  { domain: "walmart.com", name: "Walmart US", currency: "USD", group: "global", cart: "https://www.walmart.com/cart", hosts: ["www.walmart.com"], primary: "walmart" },
+  { domain: "target.com", name: "Target US", currency: "USD", group: "global", cart: "https://www.target.com/cart", hosts: ["www.target.com"], primary: "target" },
   { domain: "bestbuy.com", name: "Best Buy", currency: "USD", group: "global", cart: "https://www.bestbuy.com/cart", hosts: ["www.bestbuy.com"] },
   { domain: "etsy.com", name: "Etsy", currency: "USD", group: "global", cart: "https://www.etsy.com/cart", hosts: ["www.etsy.com"] },
   { domain: "aliexpress.com", name: "AliExpress", currency: "USD", group: "global", cart: "https://www.aliexpress.com/p/shoppingcart/index.html", hosts: ["www.aliexpress.com"] },
@@ -212,8 +238,109 @@ export const webCatalog: WebCatalogEntry[] = [
 ];
 
 export const currencyCodes = ["INR", "USD", "RUB", "EUR", "GBP", "AED", "SAR", "QAR", "KWD", "BHD", "OMR", "JPY", "CNY", "HKD",
-  "TWD", "KRW", "SGD", "MYR", "IDR", "THB", "PHP", "VND", "AUD", "NZD", "CAD", "MXN", "BRL", "ARS", "CLP", "COP", "CHF", "SEK",
+  "TWD", "KRW", "SGD", "MYR", "IDR", "THB", "PHP", "VND", "AUD", "NZD", "CAD", "MXN", "BRL", "ARS", "CLP", "COP", "CRC", "GTQ", "HNL", "NIO", "CHF", "SEK",
   "NOK", "DKK", "PLN", "CZK", "HUF", "TRY", "ILS", "EGP", "ZAR", "NGN", "KES", "PKR", "BDT", "LKR", "NPR", "UAH"] as const;
+
+type CurrencyCode = typeof currencyCodes[number];
+const marketCurrencies: Record<string, CurrencyCode> = {
+  us: "USD", ca: "CAD", mx: "MXN", br: "BRL", ar: "ARS", cl: "CLP", co: "COP", gb: "GBP", uk: "GBP",
+  cr: "CRC", gt: "GTQ", sv: "USD", hn: "HNL", ni: "NIO",
+  de: "EUR", fr: "EUR", it: "EUR", es: "EUR", pt: "EUR", nl: "EUR", be: "EUR", at: "EUR", ie: "EUR", fi: "EUR",
+  gr: "EUR", sk: "EUR", si: "EUR", hr: "EUR", lt: "EUR", lv: "EUR", ee: "EUR", lu: "EUR",
+  ch: "CHF", se: "SEK", no: "NOK", dk: "DKK", pl: "PLN", cz: "CZK", hu: "HUF", tr: "TRY", ua: "UAH", ru: "RUB",
+  in: "INR", cn: "CNY", hk: "HKD", jp: "JPY", kr: "KRW", tw: "TWD", sg: "SGD", my: "MYR", id: "IDR", th: "THB",
+  ph: "PHP", vn: "VND", au: "AUD", nz: "NZD", ae: "AED", sa: "SAR", eg: "EGP", za: "ZAR", il: "ILS", qa: "QAR",
+  kw: "KWD", bh: "BHD", om: "OMR", ng: "NGN", ke: "KES", pk: "PKR", bd: "BDT", lk: "LKR", np: "NPR"
+};
+
+export function marketCurrency(market: string | undefined) {
+  return market && Object.hasOwn(marketCurrencies, market) ? marketCurrencies[market] : undefined;
+}
+
+export function storefrontCurrency(store: WebStoreId) {
+  return marketCurrency(webMarket(store)) ?? marketCurrency(webDomain(store).split(".").at(-1));
+}
+
+const countryNames = new Intl.DisplayNames("en", { type: "region" });
+function marketName(market: string) {
+  return countryNames.of((market === "uk" ? "gb" : market).toUpperCase()) ?? market.toUpperCase();
+}
+
+type SharedStorefront = { name: string; logo: string; defaultMarket: string; source: "path" | "host" | "either";
+  cart: (market: string) => string };
+const nativeLanguage: Record<string, string> = { de: "de", es: "es", fr: "fr", it: "it", jp: "ja", mx: "es", br: "pt",
+  se: "sv", no: "no", dk: "da", fi: "fi", pl: "pl", cz: "cs", nl: "nl", kr: "ko", tw: "zh", pt: "pt", tr: "tr" };
+const sharedStorefronts: Record<string, SharedStorefront> = {
+  "nike.com": { name: "Nike", logo: "nike", defaultMarket: "us", source: "path",
+    cart: market => `https://www.nike.com${market === "us" ? "" : "/" + market}/cart` },
+  "ikea.com": { name: "IKEA", logo: "web-ikea.com", defaultMarket: "in", source: "path",
+    cart: market => `https://www.ikea.com/${market}/${nativeLanguage[market] ?? "en"}/shoppingcart/` },
+  "puma.com": { name: "PUMA", logo: "puma", defaultMarket: "us", source: "either",
+    cart: market => `https://${market === "gb" ? "uk" : market}.puma.com/${market === "gb" ? "uk" : market}/${nativeLanguage[market] ?? "en"}/cart` },
+  "shein.com": { name: "SHEIN", logo: "web-shein.com", defaultMarket: "us", source: "either",
+    cart: market => `https://${market === "gb" ? "uk" : market}.shein.com/cart` },
+  "noon.com": { name: "noon", logo: "web-noon.com", defaultMarket: "ae", source: "path",
+    cart: market => `https://www.noon.com/${({ ae: "uae", sa: "saudi", eg: "egypt" } as Record<string, string>)[market]}-en/cart/` },
+  "temu.com": { name: "Temu", logo: "temu", defaultMarket: "us", source: "path",
+    cart: market => `https://www.temu.com/${market}/shopping_cart.html` },
+  "desertcart.com": { name: "Desertcart", logo: "desertcart", defaultMarket: "us", source: "host",
+    cart: market => market === "ca" ? "https://canada.desertcart.com/#cartfolio-cart" : "https://www.desertcart.com/#cartfolio-cart" }
+};
+
+function storefrontMarket(url: URL, domain: string) {
+  const region = sharedStorefronts[domain];
+  if (!region) return undefined;
+  const host = url.hostname.slice(0, -domain.length).split(".")[0];
+  const path = url.pathname.split("/")[1]?.toLowerCase();
+  if (domain === "noon.com") return ({ uae: "ae", saudi: "sa", egypt: "eg" } as Record<string, string>)[path?.split("-")[0]];
+  if (domain === "desertcart.com") return host === "canada" ? "ca" : undefined;
+  const raw = region.source !== "path" && marketCurrency(host) ? host
+    : region.source !== "host" ? path?.match(/^([a-z]{2})(?:-[a-z]{2})?$/)?.[1] : undefined;
+  return marketCurrency(raw) ? (raw === "uk" ? "gb" : raw) : undefined;
+}
+
+const regionalWebStorefronts: WebCatalogEntry[] = [
+  { domain: "nike.com", name: "Nike US", currency: "USD", group: "regional", cart: "https://www.nike.com/cart", hosts: ["www.nike.com"], logo: "nike" },
+  { domain: "puma.com", name: "PUMA US", currency: "USD", group: "regional", cart: "https://us.puma.com/us/en/cart", hosts: ["us.puma.com"], logo: "puma" },
+  { domain: "adidas.com", name: "Adidas US", currency: "USD", group: "regional", cart: "https://www.adidas.com/us/cart", hosts: ["www.adidas.com"], logo: "adidas" },
+  { domain: "adidas.ca", name: "Adidas Canada", currency: "CAD", group: "regional", cart: "https://www.adidas.ca/en/cart", hosts: ["www.adidas.ca"], logo: "adidas" },
+  { domain: "adidas.co.uk", name: "Adidas UK", currency: "GBP", group: "regional", cart: "https://www.adidas.co.uk/cart", hosts: ["www.adidas.co.uk"], logo: "adidas" },
+  { domain: "reebok.com", name: "Reebok US", currency: "USD", group: "regional", cart: "https://www.reebok.com/cart", hosts: ["www.reebok.com"], logo: "reebok" },
+  { domain: "reebok.ca", name: "Reebok Canada", currency: "CAD", group: "regional", cart: "https://reebok.ca/cart", hosts: ["reebok.ca"], logo: "reebok" },
+  { domain: "walmart.ca", name: "Walmart Canada", currency: "CAD", group: "regional", cart: "https://www.walmart.ca/en/cart", hosts: ["www.walmart.ca"], logo: "web-walmart.com", primary: "walmart" },
+  { domain: "walmart.com.mx", name: "Walmart Mexico", currency: "MXN", group: "regional", cart: "https://www.walmart.com.mx/cart", hosts: ["www.walmart.com.mx"], logo: "web-walmart.com", primary: "walmart" },
+  ...([
+    ["walmart.co.cr", "Costa Rica", "CRC"], ["walmart.com.sv", "El Salvador", "USD"],
+    ["walmart.com.gt", "Guatemala", "GTQ"], ["walmart.com.hn", "Honduras", "HNL"], ["walmart.com.ni", "Nicaragua", "NIO"]
+  ] as const).map(([domain, country, currency]): WebCatalogEntry => ({
+    domain, name: "Walmart " + country, currency, group: "regional", cart: "https://www." + domain + "/checkout/#/cart",
+    hosts: ["www." + domain], logo: "web-walmart.com", primary: "walmart"
+  })),
+  { domain: "lider.cl", name: "Walmart Chile (Lider)", currency: "CLP", group: "regional", cart: "https://www.lider.cl/cart", hosts: ["www.lider.cl"], logo: "web-walmart.com", primary: "walmart" },
+  { domain: "target.com.au", name: "Target Australia", currency: "AUD", group: "regional", cart: "https://www.target.com.au/spc/basket/", hosts: ["www.target.com.au"], logo: "web-target.com", primary: "target" },
+  { domain: "bestbuy.ca", name: "Best Buy Canada", currency: "CAD", group: "regional", cart: "https://www.bestbuy.ca/en-ca/basket", hosts: ["www.bestbuy.ca"], logo: "web-bestbuy.com" },
+  { domain: "costco.ca", name: "Costco Canada", currency: "CAD", group: "regional", cart: "https://www.costco.ca/CheckoutCartDisplayView", hosts: ["www.costco.ca"], logo: "web-costco.com" },
+  { domain: "ebay.ca", name: "eBay Canada", currency: "CAD", group: "regional", cart: "https://cart.ebay.ca/", hosts: ["www.ebay.ca", "cart.ebay.ca"], logo: "ebay" },
+  { domain: "desertcart.com", name: "Desertcart US", currency: "USD", group: "regional", cart: "https://www.desertcart.com/#cartfolio-cart", hosts: ["www.desertcart.com"], logo: "desertcart" },
+  { domain: "shein.com", market: "ca", name: "SHEIN Canada", currency: "CAD", group: "regional", cart: "https://ca.shein.com/cart", hosts: ["ca.shein.com"], logo: "web-shein.com" },
+  ...([["nike.com", "ca"], ["puma.com", "ca"], ["ikea.com", "us"], ["ikea.com", "ca"], ["ikea.com", "gb"], ["desertcart.com", "ca"],
+    ["nike.com", "gb"], ["noon.com", "sa"], ["noon.com", "eg"]] as const).map(([domain, market]): WebCatalogEntry => {
+    const source = sharedStorefronts[domain];
+    const cart = source.cart(market);
+    return { domain, market, cart, name: `${source.name} ${marketName(market)}`, currency: marketCurrencies[market],
+      group: "regional", hosts: [new URL(cart).hostname], logo: source.logo };
+  }),
+  ...(["mx", "br", "fr", "it", "es", "nl", "se", "pl", "tr", "jp", "au", "sg", "sa", "eg", "za", "be", "ie"] as const).map(market => {
+    const prefix = ({ mx: "com.", br: "com.", tr: "com.", jp: "co.", au: "com.", za: "co.", be: "com." } as Record<string, string>)[market] ?? "";
+    const domain = "amazon." + prefix + market;
+    return { domain, name: `Amazon ${marketName(market)}`, currency: marketCurrencies[market], group: "regional" as const,
+      cart: `https://www.${domain}/gp/cart/view.html`, hosts: [`www.${domain}`], logo: "amazon" };
+  })
+];
+
+export const allWebStorefronts = [...webCatalog, ...regionalWebStorefronts];
+export const defaultWebStores = allWebStorefronts.map(catalogStoreId);
+export const retailerRegions = (retailer: RegionalRetailer) => allWebStorefronts.filter(entry => entry.primary === retailer);
 
 const digitCache = new Map<string, number>();
 /** Decimal places of a currency's minor unit (JPY 0, USD 2, KWD 3). */

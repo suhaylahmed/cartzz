@@ -8,6 +8,7 @@
   },
   "scripts": {
     "demo": "node scripts/demo.mjs",
+    "agent": "node scripts/agent.mjs",
     "dev": "next dev --hostname 127.0.0.1",
     "build": "next build",
     "start": "next start --hostname 127.0.0.1",
@@ -22,6 +23,7 @@
     "test:web-stores": "node scripts/web-stores-smoke.mjs",
     "test:live-stores": "node scripts/live-stores-probe.mjs",
     "test:browser": "node scripts/smoke.mjs",
+    "test:google": "node scripts/google-smoke.mjs",
     "test:deals-ui": "node scripts/deals-ui-smoke.mjs"
   },
   "dependencies": {

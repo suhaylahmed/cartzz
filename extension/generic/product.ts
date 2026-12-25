@@ -6,7 +6,7 @@ import { absoluteUrl, amounts, currencyOf, hash, imageSource, jsonLdProducts, te
 export type GenericPreview = { key: string; name: string; pricePaise: number | null; priceCurrency: PriceCurrency; url: string | null; imageUrl: string | null };
 
 const controls = "button, [role=button], input[type=submit], input[type=button], a";
-const addLabel = /^(?:\+\s*)?(?:add(?:\s+(?:item|to\s+(?:my\s+|your\s+|the\s+)?(?:shopping\s+)?(?:cart|bag|basket|trolley)))|move to (?:cart|bag|basket)|in den warenkorb|ajouter au panier|añadir al carrito|aggiungi al carrello|в корзину|أضف إلى السلة)\b/i;
+const addLabel = /^(?:\+\s*)?(?:add\s+(?:item|to\s+(?:my\s+|your\s+|the\s+)?(?:shopping\s+)?(?:cart|bag|basket|trolley))|move to (?:cart|bag|basket)|in den warenkorb|ajouter (?:au|dans le) panier|(?:añadir|agregar) al carrito|aggiungi al carrello|adicionar ao carrinho|в корзину|أضف إلى السلة|カートに入れる)(?![\p{L}\p{N}])/iu;
 const bareAdd = /^(?:\+\s*)?add$/i;
 
 export function controlFor(target: Element) {
@@ -27,7 +27,9 @@ export function isAddControl(target: Element, custom?: string | null) {
   if (custom) {
     try { if (new RegExp(custom, "i").test(label)) return control; } catch { /* fall back to the generic labels */ }
   }
-  if (addLabel.test(label)) return control;
+  const id = [control.getAttribute("data-testid"), control.getAttribute("data-test"), control.getAttribute("name")]
+    .find(value => value && /^(?:add-to-(?:cart|bag|basket)|addtocart)(?:[-_].*)?$/i.test(value));
+  if (id || addLabel.test(label)) return control;
   if (bareAdd.test(label) && productCard(control)) return control;
   return null;
 }

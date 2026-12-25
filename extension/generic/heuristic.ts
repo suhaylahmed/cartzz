@@ -7,24 +7,89 @@ import { deliveryIn, quantityIn, testIds, unitPriceFrom } from "./recipe";
  * that also holds a price, a product name and a quantity. Lines repeat with the same structure, so the
  * largest group of alike blocks wins. Recommendation strips, wishlists and saved-for-later lists are skipped.
  */
-const skipped = "header, nav, footer, [role=navigation], [aria-label*=recommend i], [class*=recommend i], [id*=recommend i], " +
+const skipped = "nav, footer, [role=banner], [role=navigation], [aria-label*=recommend i], [class*=recommend i], [id*=recommend i], " +
   "[class*=carousel i], [class*=similar i], [class*=wishlist i], [class*=saved-for-later i], [class*=savedforlater i], " +
   "[class*=recently i], [class*=upsell i], [class*=cross-sell i], [class*=crosssell i], " +
   // Promotions and payment-plan widgets carry prices and photos but are not cart lines.
   "[class*=banner i], [id*=banner i], [class*=promo i], [class*=advert i], [class*=installment i], [class*=paymentTrack i], [class*=bnpl i]";
 const skippedHeading = /recommend|you may|also like|similar|saved for later|wishlist|recently viewed|frequently bought|customers also|sponsored/i;
-const emptyCart = /(?:your|the) (?:shopping )?(?:cart|bag|basket|trolley) is (?:currently )?empty|no items in (?:your )?(?:shopping )?(?:cart|bag|basket)|(?:cart|bag|basket) is empty|nothing in your (?:cart|bag|basket)|haven'?t added anything/i;
+const emptyCart = /(?:your|the) (?:shopping )?(?:cart|bag|basket|trolley) is (?:currently )?empty|no items in (?:your )?(?:shopping )?(?:cart|bag|basket)|(?:cart|bag|basket) is empty|nothing in your (?:cart|bag|basket)|(?:votre|ton|le) panier est vide|aucun article dans (?:votre|ton|le) panier|warenkorb ist leer|(?:carrito|carro) est[áa] vac[íi]o|carrello è vuoto|carrinho está vazio|корзина пуста|カートは空|سلتك فارغة/i;
 const actionText = /^(?:remove|delete|save for later|move to (?:wishlist|bag|cart)|edit|change|update|wishlist|share|-|\+|×|x|know more|view (?:details|offers?|more)|see (?:details|more)|details|more|offers?|apply|view|learn more|read more|t&c|terms|help|apply now|shop now|buy now|sign up|join now|subscribe|get started|explore|claim now|activate)$/i;
+const cartLine = "[data-cart-item-key], [data-cart-item-id], [data-line-item-id], [data-testid='cart-item'], " +
+  "[data-test='cart-item'], [data-qa='cart-item'], [data-testid^='cart-item-'][data-sku], [itemprop=itemListElement][data-cart-item]";
+const cartDrawer = "cart-drawer, [data-testid*=cart-drawer i], [data-testid*=bag-drawer i], [class*=cart-drawer i], [class*=basket-drawer i], " +
+  "[id*=cart-drawer i], [role=dialog][aria-label*=cart i], [role=dialog][aria-label*=basket i], [role=dialog][aria-label*=panier i]";
+
+export function visibleCartDrawer() {
+  return [...document.querySelectorAll(cartDrawer)].find(visible);
+}
 
 export type HeuristicResult = { reading: Reading | null; rows: Element[]; region: Element | null; confident: boolean };
+const cartTitle = /(?:(?:your|my|the)\s+)?(?:(?:shopping\s+)?(?:cart|bag|basket|trolley)|(?:votre\s+)?panier|carrito(?: de compras)?|warenkorb|carrello|carrinho)/i;
+const countSuffix = /\(?\s*(\d{1,4})(?:\s+(?:items?|articles?|artículos?|products?|productos?|artikel|prodotti|itens))\s*\)?/i;
+const headingWithCount = new RegExp("^" + cartTitle.source + "\\s*" + countSuffix.source + "$", "i");
+const titleOnly = new RegExp("^" + cartTitle.source + "$", "i");
+const countOnly = new RegExp("^" + countSuffix.source + "$", "i");
+const cartHeading = "h1, h2, h3, [role=heading], " + testIds("cart-heading") + ", " + testIds("cart-title") + ", " + testIds("cart-header");
+const emptySelectors = "h1, h2, h3, p, [role=status], [role=alert], [class*=cart-empty i], " + testIds("empty-cart") + ", " + testIds("cart-empty");
 
-function underSkippedSection(node: Element) {
-  if (node.closest(skipped)) return true;
+function underSkippedSection(node: Element, cartScope?: Element) {
+  const header = node.closest("header");
+  if (node.closest(skipped) || (header && (!cartScope || cartScope === document.body || !cartScope.contains(header)))) return true;
   for (let section = node.closest("section, [role=region], aside"); section; section = section.parentElement?.closest("section, [role=region], aside") ?? null) {
     const heading = section.querySelector("h1, h2, h3, h4");
     if (heading && skippedHeading.test(heading.textContent ?? "")) return true;
   }
   return false;
+}
+
+/** Uses the visible cart itself, including a count split between the title and an adjacent label. */
+export function cartPageEvidence(drawer?: Element) {
+  const scope = drawer ?? document.querySelector("main, [role=main], #main, #content") ?? document.body;
+  if (!scope) return null;
+  const headings = [...scope.querySelectorAll(cartHeading)];
+  // Some themes render the page heading just above the main cart region.
+  if (!drawer) {
+    for (const node of document.querySelectorAll("h1, [role=heading][aria-level='1']")) {
+      if (!scope.contains(node)) headings.push(node);
+    }
+  }
+  const counts = new Set<number>();
+  for (const heading of headings) {
+    if (!visible(heading) || underSkippedSection(heading, scope)) continue;
+    const title = textOf(heading) ?? "";
+    let match = title.match(headingWithCount) ?? heading.getAttribute("aria-label")?.trim().match(headingWithCount) ?? null;
+    const countLabel = heading.nextElementSibling;
+    if (!match && titleOnly.test(title) && visible(countLabel) && !underSkippedSection(countLabel, scope)) {
+      match = textOf(countLabel)?.match(countOnly) ?? null;
+    }
+    // The count can also be loose text beside the title, as in <div><h1>Cart</h1> (0 items)</div>.
+    const wrapper = heading.parentElement;
+    if (!match && titleOnly.test(title) && wrapper && wrapper !== scope && wrapper !== document.body) {
+      const label = textOf(wrapper);
+      if (label && label.length <= 60) match = label.match(headingWithCount);
+    }
+    if (match) counts.add(Number(match[1]));
+  }
+  const explicit = [...scope.querySelectorAll(cartLine)].filter(line =>
+    visible(line) && !underSkippedSection(line) && !line.parentElement?.closest(cartLine));
+  const count = counts.size === 1 ? counts.values().next().value ?? null : null;
+  // Only an indeterminate progress bar means loading. A free-delivery meter states its value and stays on screen.
+  const loading = "[aria-busy=true], [role=progressbar]:not([aria-valuenow]), progress:not([value])";
+  const pending = counts.size > 1 || (count === 0 && explicit.length > 0) ||
+    !!scope.closest("[aria-busy=true]") ||
+    [...scope.querySelectorAll(loading)].some(node => visible(node) && !underSkippedSection(node));
+  const empty = !pending && !explicit.length && (count === 0 || (count === null &&
+    [...scope.querySelectorAll(emptySelectors)].some(node => {
+      const text = textOf(node);
+      return text && text.length <= 160 && visible(node) && !underSkippedSection(node) && emptyCart.test(text);
+    })));
+  return { scope, explicit, pending, empty, count };
+}
+
+export function matchesCartCount(reading: Reading, count: number | null) {
+  return count === null || (reading.kind === "snapshot" &&
+    (reading.items.length === count || reading.items.reduce((units, line) => units + line.quantity, 0) === count));
 }
 
 function signature(node: Element) {
@@ -89,9 +154,8 @@ function lineAround(image: Element, fallback: PriceCurrency): { row: Element; ha
   return loose ? { row: loose, hasQuantity: false } : null;
 }
 
-export function heuristicCart(fallback: PriceCurrency): HeuristicResult {
-  const scope = document.querySelector("main, [role=main], #main, #content") ?? document.body;
-  if (!scope) return { reading: null, rows: [], region: null, confident: false };
+export function heuristicCart(fallback: PriceCurrency, { scope, explicit }: NonNullable<ReturnType<typeof cartPageEvidence>>): HeuristicResult {
+  if (explicit.length) return readLines(explicit, fallback, true);
   const images = [...scope.querySelectorAll("img, picture, [role=img]")].filter(image => {
     if (!rendered(image) || underSkippedSection(image)) return false;
     const box = image.getBoundingClientRect();
@@ -116,8 +180,6 @@ export function heuristicCart(fallback: PriceCurrency): HeuristicResult {
     const empty = emptyCart.test(textOf(scope)?.slice(0, 4000) ?? "");
     return { reading: empty ? { kind: "snapshot", items: [] } : null, rows: [], region: scope, confident: empty };
   }
-  const items: Item[] = [];
-  const keys = new Set<string>();
   // Without a visible quantity control a line counts as one unit, and the result is marked unsure so a
   // recipe can be learned for the store.
   const confident = rows.every(row => lines.get(row));
@@ -128,12 +190,17 @@ export function heuristicCart(fallback: PriceCurrency): HeuristicResult {
     return !!photo && !/\.svg(?:$|\?)/i.test(photo) && !!row.querySelector("a[href]");
   };
   if (!rows.some(row => lines.get(row)) && !rows.every(productLike)) return { reading: null, rows, region: commonAncestor(rows), confident: false };
-  let complete = true;
+  return readLines(rows, fallback, confident);
+}
+
+function readLines(rows: Element[], fallback: PriceCurrency, confident: boolean): HeuristicResult {
+  const items: Item[] = [];
+  const keys = new Set<string>();
   for (const row of rows) {
     const name = productName(row);
     const qty = quantityIn(row) ?? 1;
     const money = unitPriceFrom(row, qty, fallback);
-    if (!name || !money) { complete = false; continue; }
+    if (!name) continue;
     const link = [...row.querySelectorAll("a[href]")].find(anchor => textOf(anchor) === name) ?? row.querySelector("a[href]");
     const url = absoluteUrl(link?.getAttribute("href"));
     const variant = variantOf(row);
@@ -141,11 +208,12 @@ export function heuristicCart(fallback: PriceCurrency): HeuristicResult {
     while (keys.has(key)) key += "~";
     keys.add(key);
     const image = row.querySelector("img, picture img, [role=img]");
-    items.push({ key, name: name.slice(0, 220), variant, quantity: qty, pricePaise: money.minor, priceCurrency: money.currency,
+    items.push({ key, name: name.slice(0, 220), variant, quantity: qty, pricePaise: money?.minor ?? null, priceCurrency: money?.currency ?? fallback,
       url, imageUrl: imageSource(image), delivery: deliveryIn(row) });
   }
   const region = commonAncestor(rows);
-  return { reading: complete && items.length === rows.length ? { kind: "snapshot", items } : null, rows, region, confident: confident && complete };
+  const complete = items.length === rows.length;
+  return { reading: complete ? { kind: "snapshot", items } : null, rows, region, confident: confident && complete };
 }
 
 function commonAncestor(nodes: Element[]) {

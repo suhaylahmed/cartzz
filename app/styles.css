@@ -289,7 +289,10 @@ button.upcoming:hover { border-color: var(--blue-line); box-shadow: var(--shadow
 .product-delivery.has-delivery .delivery-copy strong { color: var(--green-ink); }
 .delivery-arrow { margin-left: auto; flex: none; color: var(--subtle); opacity: 0; transition: transform .2s var(--ease-out), opacity .2s; }
 .product-delivery:hover .delivery-arrow, .product-delivery:focus-visible .delivery-arrow { transform: translateX(2px); opacity: 1; }
-.product-actions { padding: 0 12px 12px; }
+.product-actions { display: grid; gap: 6px; min-width: 0; padding: 0 12px 12px; }
+.product-open.button { min-height: 42px; padding: 6px 9px; text-align: center; white-space: normal; }
+.product-open svg { flex: none; }
+.product-open:disabled { border-color: var(--line); background: var(--surface-sunken); color: var(--muted); opacity: 1; }
 /* An add the retailer confirmed, shown while its cart details sync. */
 .product-card.adding { border-color: var(--blue-line); animation: cf-arrive .28s var(--ease-out); }
 .product-card.adding .product-thumb img { opacity: .9; }
@@ -315,11 +318,10 @@ button.upcoming:hover { border-color: var(--blue-line); box-shadow: var(--shadow
 .list .product-meta strong { font-size: .9375rem; }
 .list .product-delivery { width: auto; max-width: 100%; min-height: 40px; margin: 4px 0 0 -8px; }
 .list .delivery-arrow { display: none; }
-.list .product-actions { padding: 0; }
-.list .deals-button { width: auto; min-width: 210px; }
+.list .product-actions { width: 200px; padding: 0; }
 
 /* ---------- Empty states & notices ---------- */
-/* "Find better deals": a lime action with a rupee coin, a sweep of shine on hover, and notes and coins drifting up. */
+/* Find better deals uses a lime button with coins and notes that drift up on hover. */
 .deals-button { position: relative; display: flex; align-items: center; gap: 10px; width: 100%; min-height: 42px;
   padding: 0 12px 0 6px; border: 1px solid #b7de76; border-radius: 12px; isolation: isolate;
   background: linear-gradient(135deg, #f5fde6 0%, #e3f7c2 100%); color: #1f5512;
@@ -616,6 +618,7 @@ button.upcoming:hover { border-color: var(--blue-line); box-shadow: var(--shadow
   .grid .product-thumb { aspect-ratio: 1; border-radius: 10px; }
   .grid .product-copy { padding: 10px 12px 8px; }
   .product-actions { padding: 0 10px 10px; }
+  .product-open.button { min-height: 40px; font-size: .8125rem; }
   .deals-button { gap: 8px; min-height: 40px; padding-right: 10px; font-size: .8125rem; }
   .grid .deals-label { white-space: normal; line-height: 1.2; }
   .deals-coin { width: 26px; height: 26px; }
@@ -624,8 +627,7 @@ button.upcoming:hover { border-color: var(--blue-line); box-shadow: var(--shadow
   .grid .product-delivery { font-size: .75rem; }
   .list .product-card { grid-template-columns: 64px minmax(0, 1fr); gap: 4px 12px; padding: 12px; }
   .list .product-image-button, .list .wishlist-photo { grid-row: span 2; align-self: start; }
-  .list .product-actions { grid-column: 2; }
-  .list .deals-button { width: 100%; min-width: 0; }
+  .list .product-actions { grid-column: 2; width: 100%; }
   .settings-list { padding: 0 16px; }
   .settings-row { grid-template-columns: auto minmax(0, 1fr); }
   .settings-row > .button, .settings-row .confirmation { grid-column: 1 / -1; }
@@ -789,6 +791,8 @@ button.upcoming:hover { border-color: var(--blue-line); box-shadow: var(--shadow
   font-size: .6875rem; font-weight: 600; }
 .lc-badge.cheapest { background: var(--green-tint); color: var(--green-ink); }
 .lc-badge.fastest { background: var(--blue-tint); color: var(--blue-ink); }
+/* An unstated condition stays quieter than a warning but is still visible. */
+.lc-badge.unknown { background: var(--white); color: var(--muted); border: 1px solid var(--line); }
 .lc-badge.cart { background: var(--white); color: var(--muted); border: 1px solid var(--line); }
 .lc-card .compare-price strong { font-size: 1.125rem; }
 .lc-card .compare-price s { color: var(--subtle); }
@@ -821,6 +825,14 @@ button.upcoming:hover { border-color: var(--blue-line); box-shadow: var(--shadow
 .lc-sort button:disabled { opacity: .45; cursor: not-allowed; }
 .lc-sort button:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
 .lc-offer { color: var(--green-ink) !important; font-weight: 600; cursor: help; }
+.lc-resale { display: grid; gap: 10px; }
+.lc-resale h3, .lc-resale h4, .lc-resale p, .lc-resale ul { margin: 0; }
+.lc-resale h4 { font-size: .875rem; }
+.lc-resale p, .lc-resale small { color: var(--muted); font-size: .8125rem; line-height: 1.45; }
+.lc-resale ul { display: grid; gap: 10px; padding: 0; list-style: none; }
+.lc-resale li a { display: block; color: var(--blue-ink); font-size: .875rem; font-weight: 600; overflow-wrap: anywhere; }
+.lc-resale-sites { display: flex; flex-wrap: wrap; gap: 8px; }
+.lc-resale-sites .button { min-height: 36px; gap: 5px; }
 .lc-footnote { display: flex; align-items: flex-start; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line);
   color: var(--muted); font-size: .75rem; line-height: 1.45; }
 .lc-footnote svg { flex: none; margin-top: 2px; color: var(--subtle); }
@@ -943,3 +955,31 @@ button.upcoming:hover { border-color: var(--blue-line); box-shadow: var(--shadow
   .grid .product-card:hover { transform: none; }
   .product-image-button:hover img { transform: none; }
 }
+
+/* Choose the intent before mounting a search. */
+.product-details.live-compare.lc-choosing { width: min(480px, calc(100vw - 24px)); padding: clamp(16px, 4vw, 24px); gap: 20px; }
+.lc-choosing .lc-head { padding-bottom: 18px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.lc-choices { display: grid; gap: 10px; }
+.lc-choices h3 { margin: 0 0 6px; font-size: 1.25rem; line-height: 1.25; letter-spacing: -.03em; }
+.lc-choices button { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px;
+  padding: 14px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--white); color: var(--ink);
+  font: inherit; text-align: left; cursor: pointer; transition: background-color var(--fast), border-color var(--fast); }
+.lc-choices button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.lc-choices button:is(:hover,:focus-visible) { background: var(--blue-tint); border-color: var(--blue); }
+.lc-choice-icon { display: grid; place-items: center; width: 38px; height: 38px; background: var(--surface-sunken); border-radius: 10px; }
+.lc-choices button:is(:hover,:focus-visible) .lc-choice-icon { background: #aef51a; }
+.lc-choices strong { font-size: .9375rem; }
+.lc-choices small { display: block; margin-top: 3px; color: var(--muted); line-height: 1.45; font-size: .8125rem; }
+.product-actions { container-type: inline-size; }
+@container (max-width: 190px) {
+  .product-actions .deals-button { gap: 5px; padding-inline: 6px; font-size: .78125rem; }
+  .product-actions .deals-go { display: none; }
+}
+@container (max-width: 154px) {
+  .product-actions .deals-coin { display: none; }
+}
+.lc-group { min-width: 0; }
+.lc-group > h3 { font-size: .9375rem; margin: 0 0 10px; }
+.lc-evidence { color: var(--muted); font-size: .78rem; line-height: 1.4; margin: 4px 0 0; overflow-wrap: anywhere; }
+.lc-advice { color: var(--ink); margin: 0; font-size: .875rem; line-height: 1.5; }
+.lc-highlight:only-child { grid-column: 1 / -1; }

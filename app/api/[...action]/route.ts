@@ -1,13 +1,15 @@
+import { isIP } from "node:net";
 import { z } from "zod";
 import { cartStore, observationSchema } from "@/lib/cart";
 import { comparisonInput } from "@/lib/comparison";
 import { deleteListInput, removeSavedInput, saveInput } from "@/lib/saved";
-import { currentUser, returnPath, signInDemo, signOut, supabaseAuth } from "@/server/auth";
-import { appOrigin, database, demoMode } from "@/server/db";
+import { adminEmail, currentUser, finishGoogleSignIn, googleConfigured, returnPath, signInAdmin, signInDemo, signOut,
+  startGoogleSignIn, supabaseAuth } from "@/server/auth";
+import { adminAuthEnabled, appOrigin, database, demoMode, localDataMode } from "@/server/db";
 import * as repo from "@/server/repository";
 import { compareCartItem, openSavedProduct } from "@/server/comparison";
 import { learnInput, learnRecipe, recipeFor, recordRecipeResult, resultInput } from "@/server/recipes";
-import { webStoreId } from "@/lib/web-stores";
+import { regionalRetailers, webStoreId } from "@/lib/web-stores";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -16,8 +18,14 @@ const hexDigest = z.string().regex(/^[a-f0-9]{64}$/);
 const pairing = z.strictObject({ tokenDigest: hexDigest, codeDigest: hexDigest });
 const approval = z.strictObject({ id: z.uuid(), code: z.string().regex(/^[A-F0-9]{8}$/) });
 const consent = z.strictObject({ store: cartStore, enabled: z.boolean(), name: z.string().max(200).optional() });
+const retailerConsent = z.strictObject({ retailer: z.enum(regionalRetailers), enabled: z.boolean() });
 const pause = z.strictObject({ store: cartStore });
 const redirect = z.strictObject({ next: z.string().max(55).optional() });
+const adminLogin = z.strictObject({
+  email: z.string().trim().min(3).max(200),
+  password: z.string().min(1).max(200),
+  next: z.string().max(55).optional()
+});
 const cursor = z.string().regex(/^\d{1,18}$/).optional();
 
 function json(value: unknown, status = 200, retryAfter?: number) {
@@ -61,7 +69,7 @@ function requireDashboardOrigin(request: Request) {
 function requireExtensionOrigin(request: Request) {
   const origin = request.headers.get("origin");
   const id = process.env.CHROME_EXTENSION_ID;
-  if (demoMode() && (!origin || /^chrome-extension:\/\/[a-p]{32}$/.test(origin))) return;
+  if ((demoMode() || localDataMode()) && (!origin || /^chrome-extension:\/\/[a-p]{32}$/.test(origin))) return;
   if (!id || (origin && origin !== "chrome-extension://" + id)) {
     throw new repo.HttpError(403, "This extension build is unavailable.");
   }
@@ -72,9 +80,12 @@ async function handle(request: Request, context: Context) {
   const path = (await context.params).action.join("/");
   const url = new URL(request.url);
   try {
-    if (request.method === "GET" && path === "config") return json({ demo: demoMode() });
+    if (request.method === "GET" && path === "config") return json({
+      demo: demoMode(), admin: adminAuthEnabled(), google: googleConfigured(),
+      ...(adminAuthEnabled() ? { adminEmail: adminEmail() } : {})
+    });
     if (request.method === "GET" && path === "health") {
-      await (await database()).query("select 1");
+      await (await database()).query("select 1 from cartfolio.store_flags limit 1");
       return json({ ok: true });
     }
     if (request.method === "GET" && path === "auth/callback") {
@@ -84,6 +95,10 @@ async function handle(request: Request, context: Context) {
         if (!error) return Response.redirect(appOrigin() + returnPath(url.searchParams.get("next")), 303);
       }
       return Response.redirect(appOrigin() + "/?sign-in=failed", 303);
+    }
+    if (request.method === "GET" && path === "auth/google/callback") {
+      const next = await finishGoogleSignIn(url.searchParams);
+      return new Response(null, { status: 303, headers: { Location: appOrigin() + next, "Cache-Control": "no-store" } });
     }
     if (path.startsWith("extension/")) {
       requireExtensionOrigin(request);
@@ -96,10 +111,16 @@ async function handle(request: Request, context: Context) {
       if (request.method === "POST") {
         if (path === "extension/pair") {
           const { tokenDigest, codeDigest } = await body(request, pairing);
-          const source = request.headers.get("x-vercel-forwarded-for") ?? "local";
-          return json(await repo.startPairing(tokenDigest, codeDigest, source.slice(0, 150)), 201);
+          const source = (process.env.RAILWAY_ENVIRONMENT_ID ? request.headers.get("x-real-ip") :
+            request.headers.get("x-vercel-forwarded-for"))?.trim();
+          return json(await repo.startPairing(tokenDigest, codeDigest, source && isIP(source) ? source : "local"), 201);
         }
         const token = deviceToken(request);
+        if (path === "extension/defaults") return json(await repo.enableDefaultStores(token));
+        if (path === "extension/retailer-consent") {
+          const { retailer, enabled } = await body(request, retailerConsent);
+          return json(await repo.setRetailerConsent(token, retailer, enabled));
+        }
         if (path === "extension/consent") {
           const { store, enabled, name } = await body(request, consent);
           return json(await repo.setConsent(store, enabled, { token }, name));
@@ -118,13 +139,17 @@ async function handle(request: Request, context: Context) {
           await signInDemo();
           return json({ url: returnPath(next) });
         }
-        const callback = new URL("/api/auth/callback", appOrigin());
-        callback.searchParams.set("next", returnPath(next));
-        const { data, error } = await (await supabaseAuth()).auth.signInWithOAuth({
-          provider: "google", options: { redirectTo: callback.href }
-        });
-        if (error || !data.url) throw new repo.HttpError(503, "Google sign-in is unavailable.");
-        return json({ url: data.url });
+        return json({ url: await startGoogleSignIn(next) });
+      }
+      if (path === "auth/google") {
+        const { next } = await body(request, redirect);
+        return json({ url: await startGoogleSignIn(next) });
+      }
+      if (path === "auth/admin") {
+        if (!adminAuthEnabled()) throw new repo.HttpError(404, "Endpoint unavailable.");
+        const { email, password, next } = await body(request, adminLogin);
+        await signInAdmin(email, password);
+        return json({ url: returnPath(next) });
       }
       if (path === "auth/sign-out") {
         await signOut();

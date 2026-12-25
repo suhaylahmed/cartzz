@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { myntraBagKey, type Item, type Observation } from "../lib/cart";
-import { applyObservation, approvePairing, dashboard, deviceState, digest, disconnect,
+import { applyObservation, approvePairing, dashboard, deviceState, digest, disconnect, enableDefaultStores,
   history, setConsent, startPairing } from "../server/repository";
+import { database } from "../server/db";
 
 process.env.CARTFOLIO_DEMO = "1";
 process.env.CARTFOLIO_FIXTURES = "1";
@@ -34,6 +35,25 @@ test("recovers the recorded Flipkart link after a text-only cart re-add", async 
   }
   assert.equal((await dashboard(user)).carts.find(cart => cart.store === "flipkart")?.items[0].url, url);
   assert.equal((await history(user, "flipkart")).entries[0].item.url, url);
+});
+
+test("activates missing defaults for paired profiles and preserves intentional pauses", async () => {
+  const user = randomUUID();
+  const token = digest(user);
+  const pairing = await startPairing(digest(token), digest(code), "defaults-previous-profile");
+  await approvePairing(user, pairing.id, code);
+  assert.ok((await deviceState(token)).carts.every(cart => cart.enabled));
+  const paused = await setConsent("nykaa", false, { token });
+  // An older extension never initialized a store the shopper didn't manually enable.
+  await (await database()).query("delete from cartfolio.carts where user_id = $1 and store = 'amazon'", [user]);
+  assert.equal((await deviceState(token)).defaultsPending, true);
+  const results = await enableDefaultStores(token);
+  assert.equal(results.defaultsPending, false);
+  assert.equal(results.carts.find(cart => cart.store === "amazon")?.enabled, true);
+  assert.deepEqual(results.carts.find(cart => cart.store === "nykaa"),
+    (await enableDefaultStores(token)).carts.find(cart => cart.store === "nykaa"));
+  assert.equal(results.carts.find(cart => cart.store === "nykaa")?.revision, paused.revision);
+  assert.equal(results.carts.find(cart => cart.store === "nykaa")?.enabled, false);
 });
 
 test("isolates shopping accounts, deduplicates updates, and revokes the capture profile", async () => {

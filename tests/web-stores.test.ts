@@ -3,8 +3,8 @@ import { randomUUID } from "node:crypto";
 import { access } from "node:fs/promises";
 import { test } from "node:test";
 import { amazonStoreIds, cartStore, observationSchema, productImageUrl, productUrl, retailerName, storeCurrency, storeIds, storeLogo, storeLogoForUrl, type Observation, type CartStore } from "../lib/cart";
-import { formatMoney } from "../lib/money";
-import { cleanStoreName, isWebStore, minorDigits, recipeSchema, registrableDomain, webCatalog, webImageUrl, webProductUrl, webStoreFor } from "../lib/web-stores";
+import { cartTotals, formatMoney } from "../lib/money";
+import { allWebStorefronts, catalogStoreId, cleanStoreName, isWebStore, maxWebStores, minorDigits, recipeSchema, registrableDomain, webCartUrl, webImageUrl, webProductUrl, webStoreFor } from "../lib/web-stores";
 import { amounts, parseMoney, parseNumber } from "../extension/generic/dom";
 import { mapPlatformCart } from "../extension/generic/platforms";
 import { mapJsonRecipe } from "../extension/generic/recipe";
@@ -34,7 +34,7 @@ test("names web stores by registrable domain", () => {
 });
 
 test("bundles a logo for every dedicated and catalog retailer", async () => {
-  const retailers: CartStore[] = [...storeIds, ...webCatalog.map(({ domain }) => `web:${domain}` as const)];
+  const retailers: CartStore[] = [...storeIds, ...allWebStorefronts.map(catalogStoreId)];
   await Promise.all(retailers.map(async store => {
     const logo = storeLogo(store);
     assert.ok(logo, store);
@@ -46,6 +46,31 @@ test("bundles a logo for every dedicated and catalog retailer", async () => {
   assert.equal(storeLogoForUrl("https://cart.ebay.com/"), storeLogo("ebay"));
   assert.equal(storeLogoForUrl("https://us.shein.com/product"), storeLogo("web:shein.com"));
   assert.equal(storeLogoForUrl("https://amazon.in.example.com/product"), null);
+});
+
+test("routes localized storefronts independently and retains the existing cart identifiers", () => {
+  for (const entry of allWebStorefronts) assert.equal(webStoreFor(entry.cart), catalogStoreId(entry), entry.cart);
+  assert.equal(webStoreFor("https://www.nike.com/ca/fr/cart"), "web:nike.com~ca");
+  assert.equal(webStoreFor("https://www.nike.com/cart"), "web:nike.com");
+  assert.equal(webStoreFor("https://www.ikea.com/in/en/shoppingcart/"), "web:ikea.com");
+  assert.equal(webStoreFor("https://www.ikea.com/us/en/shoppingcart/"), "web:ikea.com~us");
+  assert.equal(webStoreFor("https://ca.puma.com/ca/en/cart"), "web:puma.com~ca");
+  assert.equal(webStoreFor("https://m.shein.com/ca/cart"), "web:shein.com~ca");
+  assert.equal(webStoreFor("https://www.noon.com/saudi-ar/cart/"), "web:noon.com~sa");
+  assert.equal(webStoreFor("https://www.amazon.com.be/gp/cart/view.html"), "web:amazon.com.be");
+  assert.equal(webCartUrl("web:nike.com~ca"), "https://www.nike.com/ca/cart");
+  assert.equal(storeCurrency("web:walmart.ca"), "CAD");
+  assert.equal(storeCurrency("web:ikea.com~fr"), "EUR");
+  assert.equal(cartStore.safeParse("web:nike.com~ca~us").success, false);
+  assert.equal(productUrl("https://www.amazon.co.jp/gp/product/b00p43pci8/?ref=test", "web:amazon.co.jp"),
+    "https://www.amazon.co.jp/dp/B00P43PCI8");
+});
+
+test("separates totals when a retailer quotes prices in more than one currency", () => {
+  const item = { key: "test", name: "Test item", quantity: 2, variant: null, url: null, delivery: null };
+  assert.deepEqual(cartTotals([{ store: "amazon-ca", items: [
+    { ...item, pricePaise: 4500, priceCurrency: "CAD" }, { ...item, pricePaise: 3000, priceCurrency: "USD" }, { ...item, pricePaise: null }
+  ] }]), { units: 6, unpricedUnits: 2, subtotal: [{ currency: "CAD", amount: 9000 }, { currency: "USD", amount: 6000 }] });
 });
 
 test("keeps web product and image links on the store or a known image CDN", () => {
@@ -73,6 +98,13 @@ test("reads money in many currencies and number styles", () => {
   assert.deepEqual(parseMoney("£9.99", "INR"), { minor: 999, currency: "GBP" });
   assert.deepEqual(parseMoney("AED 59.00", "INR"), { minor: 5900, currency: "AED" });
   assert.deepEqual(parseMoney("$24.50", "CAD"), { minor: 2450, currency: "CAD" });
+  assert.deepEqual(amounts("₡2.500,00", "CRC"), [{ minor: 250000, currency: "CRC" }]);
+  assert.deepEqual(amounts("Q 12.50", "GTQ"), [{ minor: 1250, currency: "GTQ" }]);
+  assert.deepEqual(amounts("L 35.50", "HNL"), [{ minor: 3550, currency: "HNL" }]);
+  assert.deepEqual(amounts("C$99.50", "NIO"), [{ minor: 9950, currency: "NIO" }]);
+  assert.deepEqual(parseMoney("$12.990", "CLP"), { minor: 12990, currency: "CLP" });
+  assert.deepEqual(amounts("US $24.50", "CAD"), [{ minor: 2450, currency: "USD" }]);
+  assert.deepEqual(parseMoney("AED ١٢٫٥٠", "INR"), { minor: 1250, currency: "AED" });
   assert.deepEqual(parseMoney("¥1,200", "JPY"), { minor: 1200, currency: "JPY" });
   assert.equal(parseMoney("1299", "INR"), null, "a bare number is not a price");
   assert.deepEqual(amounts("MRP ₹1,999 Now ₹1,299", "INR").map(money => money.minor), [199900, 129900]);
@@ -115,6 +147,27 @@ test("maps platform cart JSON to cart lines", () => {
   assert.deepEqual(big?.map(item => [item.key, item.quantity, item.pricePaise, item.priceCurrency]), [["li-1", 4, 1250, "USD"]]);
   assert.deepEqual(mapPlatformCart("bigcommerce", [], "https://mugs.example", "USD"), []);
   assert.equal(mapPlatformCart("shopify", { error: "not found" }, "https://x.example", "INR"), null);
+  assert.equal(mapPlatformCart("shopify", { items: [{ id: 2, title: "Incomplete line" }] }, "https://x.example", "CAD"), null);
+});
+
+test("keeps two markets on the same domain independently synced", async () => {
+  const user = randomUUID();
+  const token = digest(user);
+  const code = "7788AAFF";
+  const pairing = await startPairing(digest(token), digest(code), "regional-cart");
+  await approvePairing(user, pairing.id, code);
+  const markets = ["web:nike.com", "web:nike.com~ca"] as const;
+  for (const [index, store] of markets.entries()) {
+    const { revision } = await setConsent(store, true, { token });
+    const observed: Observation = { id: randomUUID(), store, revision, sequence: index + 1, documentStartedAt: Date.now(),
+      capturedAt: new Date().toISOString(), kind: "snapshot", items: [{ key: "same-sku", name: "Trainer", variant: null,
+        quantity: index + 1, pricePaise: 10000, url: "https://www.nike.com/" + (index ? "ca/" : "") + "t/trainer", delivery: null }] };
+    assert.equal((await applyObservation(token, observed)).status, "applied");
+  }
+  const { carts } = await dashboard(user);
+  assert.deepEqual(carts.filter(cart => markets.some(store => store === cart.store)).map(cart =>
+    [cart.store, cart.items[0].quantity, cart.items[0].priceCurrency]).sort(),
+  [["web:nike.com", 1, "USD"], ["web:nike.com~ca", 2, "CAD"]]);
 });
 
 test("validates recipes and maps JSON recipes", () => {
@@ -156,8 +209,8 @@ test("tracks a web store's cart with its own currency, and caps how many are tra
   // Other accounts never see it.
   assert.equal((await dashboard(randomUUID())).carts.some(entry => entry.store === store), false);
 
-  for (let index = 1; index < 60; index++) await setConsent(`web:shop-${index}.example`, true, { token });
-  await assert.rejects(setConsent("web:one-too-many.example", true, { token }), /up to 60/);
+  for (let index = 1; index < maxWebStores; index++) await setConsent(`web:shop-${index}.example`, true, { token });
+  await assert.rejects(setConsent("web:one-too-many.example", true, { token }), new RegExp(`up to ${maxWebStores}`));
   // Turning off a tracked store is always allowed.
   assert.equal((await setConsent("web:shop-1.example", false, { token })).enabled, false);
 });

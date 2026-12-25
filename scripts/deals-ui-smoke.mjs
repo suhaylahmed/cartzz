@@ -10,13 +10,15 @@ import { chromium } from "playwright";
 const shots = process.argv[2];
 const token = randomBytes(32).toString("hex");
 const product = { name: "Acme Phone X", variant: "Navy, 256 GB" };
+const asin = "B012345678";
+const productUrl = "https://www.amazon.in/dp/" + asin;
 const now = new Date().toISOString();
 const today = now.slice(0, 10);
 const offer = (id, rupees, changes = {}) => ({
   id: id + ":1", store: changes.store ?? id, host: id + ".example", title: "Acme Phone X (Navy, 256 GB)",
   url: `https://${id}.example/p/acme-phone-x`, imageUrl: null, pricePaise: rupees * 100, priceCurrency: "INR",
   mrpPaise: null, stock: "in_stock", delivery: null, deliveryText: null, via: "http", cartStore: false, checkedAt: now,
-  condition: "new", variant: "Navy, 256 GB", location: null, offerPricePaise: null, offerText: null,
+  condition: "new", match: "confirmed", variant: "Navy, 256 GB", location: null, offerPricePaise: null, offerText: null,
   shippingPaise: null, shippingText: null, ...changes,
 });
 const requests = [];
@@ -31,11 +33,16 @@ const agent = createServer(async (req, res) => {
   send({ type: "plan", query: "Acme Phone X 256 GB Navy", edited: false, identity: "Acme · Phone X · Navy · 256 GB", kind: "model" });
   send({ type: "step", id: "s1", status: "done", kind: "search", label: "Cartfolio found 9 sources", detail: "4 searches" });
   await pause(300);
+  if (input.mode === "used") { // A search that finds nothing.
+    send({ type: "done", checked: 6, found: 0, cachedAt: new Date(Date.now() - 4 * 60_000).toISOString() });
+    return res.end();
+  }
   // The cheapest sticker price pays ₹999 delivery, so a free-delivery store is the better deal.
   send({ type: "offer", offer: offer("pricey", 76_499, { store: "Pricey Mart", shippingPaise: 99_900, shippingText: "₹999 delivery charge" }) });
   send({ type: "offer", offer: offer("freeship", 76_999, { store: "FreeShip Store", shippingPaise: 0, shippingText: "FREE Delivery",
     delivery: { from: today, to: today }, deliveryText: "Get it today" }) });
   send({ type: "offer", offer: offer("third", 79_999, { store: "Third Shop", seller: "Acme Retail",
+    condition: "unknown", conditionAssumed: true,
     rating: { value: 4.4, count: 12_400 } }) });
   send({ type: "offer", offer: offer("scam", 18_999, { store: "Super Cheap Phones" }) });
   await pause(300);
@@ -75,30 +82,76 @@ try {
   assert.equal((await post("extension/observe", {
     id: randomUUID(), store: "amazon", sequence: 1, revision: (await consent.json()).revision, documentStartedAt: Date.now(),
     capturedAt: new Date().toISOString(), kind: "snapshot",
-    items: [{ key: "amazon-test", ...product, pricePaise: 7_999_900, quantity: 1, url: null, delivery: null }],
+    items: [
+      { key: asin, ...product, pricePaise: 7_999_900, quantity: 1, url: null, delivery: null },
+      { key: "case-test", name: "Acme Phone Case", variant: null, pricePaise: 99_900, quantity: 1, url: null, delivery: null },
+    ],
+  }, device)).status(), 200);
+
+  const myntra = await post("extension/consent", { store: "myntra", enabled: true }, device);
+  const wish = { name: "Weekend Shirt", key: "style:123456", variant: null, quantity: 1,
+    pricePaise: 89_900, url: "https://www.myntra.com/shirts/brand/weekend-shirt/123456/buy", delivery: null };
+  assert.equal((await post("extension/observe", {
+    id: randomUUID(), store: "myntra", sequence: 1, revision: (await myntra.json()).revision,
+    documentStartedAt: Date.now(), capturedAt: new Date().toISOString(), kind: "wishlist", saved: true, item: wish
   }, device)).status(), 200);
 
   const page = await context.newPage();
+  page.setDefaultTimeout(10000);
   await page.goto(origin);
   await page.getByRole("button", { name: "Open Amazon cart" }).click();
-  await page.getByRole("button", { name: "Find better deals for " + product.name }).first().click();
+  const cart = page.getByRole("list", { name: "Amazon cart items" });
+  const viewProduct = cart.getByRole("link", { name: "View product on Amazon — " + product.name, exact: true });
+  const compare = cart.getByRole("button", { name: "Find better deals for " + product.name, exact: true });
+  await viewProduct.waitFor();
+  assert.equal(await viewProduct.getAttribute("href"), productUrl, "Recover the direct product URL from the item’s ASIN");
+  const unavailable = cart.getByRole("button", { name: "Product link unavailable", exact: true });
+  assert.equal(await unavailable.isDisabled(), true);
+  await context.route(productUrl, route => route.fulfill({ contentType: "text/html", body: "<h1>Acme Phone X at Amazon</h1>" }));
+  const [retailerPage] = await Promise.all([context.waitForEvent("page"), viewProduct.click()]);
+  await retailerPage.getByRole("heading", { name: "Acme Phone X at Amazon" }).waitFor();
+  assert.equal(retailerPage.url(), productUrl);
+  await retailerPage.close();
+  for (const viewport of [{ width: 1280, height: 1000 }, { width: 390, height: 844 }]) {
+    await page.setViewportSize(viewport);
+    for (const layout of ["List view", "Grid view"]) {
+      await page.getByRole("button", { name: layout, exact: true }).click();
+      assert(await viewProduct.isVisible());
+      assert(await compare.locator(".deals-label").evaluate(label => label.scrollWidth <= label.clientWidth));
+      assert(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth));
+    }
+  }
+  if (shots) await cart.screenshot({ path: shots + "/product-actions-mobile.png", animations: "disabled" });
+  await page.setViewportSize({ width: 1280, height: 1000 });
   const panel = page.locator("dialog.live-compare");
+  const choose = name => panel.getByRole("button", { name, exact: true }).click();
+  await compare.click();
+  await panel.getByText("What are you looking for?").waitFor();
+  if (shots) await panel.screenshot({ path: shots + "/choice.png", animations: "disabled" });
+  assert.equal(requests.length, 0);
+  await page.keyboard.press("Escape");
+  await panel.waitFor({ state: "detached" });
+  await page.waitForFunction(() => document.activeElement?.classList.contains("deals-button"));
+  assert.equal(requests.length, 0);
+  await compare.click();
+  await choose("Same product");
   await panel.getByText("Checked at", { exact: false }).or(panel.getByText("Read from each page at", { exact: false })).first().waitFor();
   const cards = panel.locator(".lc-results > li.lc-card");
   await cards.nth(3).waitFor();
   const text = await cards.allInnerTexts();
   // Ranked by total cost: free delivery beats a cheaper sticker price plus delivery; the suspicious price goes last.
   assert.match(text[0], /FreeShip Store/);
-  assert.match(text[0], /Cheapest/);
+  assert.match(text[0], /Lowest confirmed total/);
   assert.match(text[0], /Free delivery/);
   assert.match(text[1], /Pricey Mart/);
   // Amounts render inside NumberFlow's shadow DOM, so only the labels are in innerText; the screenshot shows amounts.
   assert.match(text[1], /\+\s*delivery ·\s*total/);
   assert.match(text[2], /Third Shop · Sold by Acme Retail/);
   assert.match(text[2], /4\.4\s*\(12\.4K ratings\)/);
+  assert.match(text[2], /New \(not stated\)/);
   assert.match(text[3], /Super Cheap Phones/);
   assert.match(text[3], /Unusually low price/);
-  assert.doesNotMatch(text[3], /Cheapest/);
+  assert.doesNotMatch(text[3], /Lowest confirmed total/);
   assert.match(await panel.locator(".lc-highlight.cheapest").innerText(), /FreeShip Store/);
   assert.match(await panel.locator(".lc-footnote").innerText(), /Check prices again/);
   if (shots) await page.screenshot({ path: shots + "/deals-panel.png" });
@@ -109,12 +162,53 @@ try {
   await panel.getByRole("button", { name: "Check prices again" }).click();
   for (let n = 0; n < 50 && requests.length < 2; n++) await new Promise(resolve => setTimeout(resolve, 200));
   assert.equal(requests.length, 2);
+  assert.equal(requests[0].mode, "exact");
+  assert.equal(requests[0].url, productUrl);
   assert.equal(requests[1].fresh, true, "Check prices again asks the agent for a fresh run");
   assert.equal(requests[0].fresh, undefined);
   // The fresh run isn't a replay, so the footnote no longer offers to check again.
   await page.waitForFunction(() => document.querySelector("dialog.live-compare .lc-results")?.getAttribute("aria-busy") === "false"
     && !document.querySelector("dialog.live-compare .lc-footnote button"));
-  console.log("Verified total-cost ranking, delivery charges, the unusually-low flag, and replayed vs fresh checks.");
+  await choose("Close price comparison");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await cart.getByRole("button", { name: "View details for " + product.name }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Find better deals for " + product.name }).click();
+  await panel.getByText("What are you looking for?").waitFor();
+  assert.equal(requests.length, 2);
+  assert(await panel.evaluate(el => el.scrollWidth <= el.clientWidth));
+  if (shots) await panel.screenshot({ path: shots + "/choice-mobile.png", animations: "disabled" });
+  await choose("Something similar");
+  await panel.locator("#lc-panel-similar .lc-footnote button").waitFor();
+  assert.deepEqual(requests.map(r => r.mode), ["exact", "exact", "similar"]);
+  await page.getByRole("tab", { name: /Second-hand/ }).click();
+  await panel.locator("#lc-panel-used .lc-footnote button").waitFor();
+  assert.deepEqual(await panel.locator("#lc-panel-used").evaluate(el => [...el.childNodes]
+    .filter(node => node.nodeType === 3 && node.textContent.trim()).map(node => node.textContent)), [], "No stray 0 in an empty result");
+  if (shots) await panel.screenshot({ path: shots + "/empty-mobile.png", animations: "disabled" });
+  await panel.getByRole("button", { name: "See similar options" }).click();
+  assert.equal(await page.getByRole("tab", { name: /Similar/ }).getAttribute("aria-selected"), "true");
+  await page.getByRole("tab", { name: /Similar/ }).click();
+  await panel.locator("#lc-panel-similar .lc-footnote button").waitFor();
+  assert.deepEqual(requests.map(r => r.mode), ["exact", "exact", "similar", "used"]);
+  await choose("Close price comparison");
+  await compare.click();
+  await choose("Second-hand");
+  await panel.locator("#lc-panel-used .lc-footnote button").waitFor();
+  assert.deepEqual(requests.map(r => r.mode), ["exact", "exact", "similar", "used", "used"]);
+  await choose("Close price comparison");
+  await page.setViewportSize({ width: 1280, height: 1000 });
+  await page.getByRole("navigation", { name: "Retailers" }).getByRole("button", { name: "Myntra", exact: true }).click();
+  await page.locator(".wishlist-card").getByRole("button", { name: "Find better deals for " + wish.name }).click();
+  await panel.getByText("What are you looking for?").waitFor();
+  assert.equal(requests.length, 5);
+  assert.match(await panel.locator(".lc-head").innerText(), /wishlist/);
+  await choose("Same product");
+  await panel.locator("#lc-panel-exact .lc-footnote button").waitFor();
+  assert.equal(requests.length, 6);
+  assert.equal(requests.at(-1).store, "myntra");
+  assert.equal(requests.at(-1).name, wish.name);
+  console.log("Verified cart, details and wishlist choices, keyboard focus, mobile, ranking, per-mode requests and refresh.");
 } finally {
   await browser?.close();
   app.kill();

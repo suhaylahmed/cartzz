@@ -1,8 +1,45 @@
 # Cartfolio
 
+Cartfolio helps shoppers decide whether to buy what’s already in their carts. Its Chrome extension syncs items from enabled retailers into one dashboard. **Find better deals** checks the exact item and variant, shows comparable offers, and includes delivery in the total when the retailer provides a charge.
+
+## ForgeHacks December 2026
+
+**Track** · Open Innovation
+
+A lower price can mean a different size, a refurbished item, or a delivery fee that wipes out the difference. Cartfolio starts with the item already in the shopper’s cart. The shopper can check the same product, compare similar options, or look for second-hand listings. Each result shows the retailer, what matched, the price and delivery details available, and when the page was checked.
+
+### How Cartfolio uses AI
+
+1. The extension captures the product name, selected variant, observed price, and retailer link. The Next.js dashboard sends the selected item to the Python comparison service.
+2. The model identifies the product and its variant, plans searches, proposes alternatives in Similar mode, and extracts candidate details from public listings.
+3. The service checks those details against the retailer’s page. Missing or contradictory evidence affects whether a listing is shown as confirmed and eligible for a recommendation. The dashboard ranks eligible prices using the item price and any stated delivery charge.
+
+The extension reads enabled carts from the shopper’s browser. Cartfolio leaves ordering and payment with the retailer.
+
+### Try the comparison locally
+
+With Node.js 24 or newer, run these commands from a fresh checkout. The browser walkthrough uses sample offers and needs no retailer login or model API key.
+
+```sh
+npm ci
+npx playwright install chromium
+mkdir -p test-results/forgehacks
+npm run test:deals-ui -- test-results/forgehacks
+```
+
+Open `test-results/forgehacks/deals-panel.png` to see the sample outcome. A ₹76,499 offer costs ₹77,498 with delivery, so a ₹76,999 offer with free delivery ranks first. The walkthrough also checks that an unusually low listing does not win the recommendation. Run `npm run demo` to open an empty local dashboard, then follow [the Chrome setup](#test-a-retailer-in-your-chrome-profile) to try cart capture.
+
+### Changes since the pre-event baseline
+
+Cartfolio builds on an existing cart dashboard, extension, and early comparison agent from [December 11, 2026](https://github.com/suhaylahmed/cartfolio/commit/7cca8c6341c10e40ddf17328feda676ca0ef3755). This submission snapshot expands the three comparison modes and the checks for product identity, variant, stock, condition, and delivery. It also includes a reproducible 192-case synthetic benchmark, broader storefront coverage, and a Railway deployment setup. These changes describe the difference between the two snapshots. The submission’s event-work disclosure should identify which of them landed during ForgeHacks.
+
+The benchmark tests decisions on controlled fixtures. Live retailer coverage, delivery costs, and availability depend on the region and what each store exposes.
+
+For setup and implementation details, see [the comparison agent](#research-agent-and-price-comparison), [the project checks](#checks), and [Railway deployment](#deploy-on-railway).
+
 ## Research agent and price comparison
 
-The Python CLI and the dashboard use the same Gemini configuration. The CLI uses Brave Search for discovery. The dashboard can also show Google Search findings with citations when Brave or approved merchant sources are unavailable. These findings stay separate from merchant-verified offers and their source URLs aren’t used for scraping. Start in the project folder and install `python -m pip install -r shopping-agent.requirements.txt` in an isolated virtual environment. Run `python -m playwright install chromium` for CLI browsing.
+The read-only research CLI uses Gemini and Brave Search. The dashboard uses the separate live comparison service described below. Start in the project folder and install `python -m pip install -r shopping-agent.requirements.txt` in an isolated virtual environment. Run `python -m playwright install chromium` for CLI browsing.
 
 Set `GEMINI_API_KEY` and `BRAVE_SEARCH_API_KEY` in the ignored local `.env`. For a Vertex AI Express key, also set `GEMINI_BACKEND=vertex-express`. Choose a model with `GEMINI_MODEL`. Set `RESEARCH_DOMAINS` to a comma-separated set of exact public hostnames or supply `--allow` once per hostname. For example:
 
@@ -14,25 +51,39 @@ The CLI prompts for a task when none is supplied. It follows links and reads app
 
 For the dashboard, set `CARTFOLIO_AGENT_TOKEN` to the same random secret of at least 32 characters in both services. Set `COMPARE_MERCHANTS_FILE` for the Python service to a JSON registry based on `shopping_agent/merchants.example.json`. Add only exact hostnames with approved access and comparison use. Keep `approved` false until verified. Brand and retailer entries require the merchant name and an HTTPS evidence URL. Marketplace entries use `kind: "marketplace"` and a `sellers` object keyed by the seller's source `@id` or URL, with `seller`, `verification` and `evidence_url` for each entry. The adapter reads single-product Schema.org offers with INR price and explicit in-stock evidence. Enable `new_only` only for a source reviewed as selling new items exclusively.
 
-Start the service with `python -m uvicorn shopping_agent.service:app --host 127.0.0.1 --port 8090`. Set `CARTFOLIO_COMPARE_ENABLED=1` and `CARTFOLIO_AGENT_URL=http://127.0.0.1:8090` for Next.js, then restart it. **Find better deals** opens a centered panel with product cards, prices, and delivery estimates. When verified merchant offers are unavailable, the panel can show Google Search price cards next to the original cart card, with the required source links and search suggestions. For hosted Cartfolio, build `shopping_agent/Dockerfile` from the project root and deploy the Python container separately behind HTTPS. Configure the URL and token in Next.js and keep provider keys on the Python service. The example registry has no approved live sources. Amazon and Flipkart stay excluded from independently verified offers until an approved source and its comparison display requirements are configured.
+### Find better deals
 
-### Find better deals (live price agent)
+The dashboard opens a three-way choice on supported cart items and wishlists. Opening or dismissing the dialog sends no search. Choosing a mode sends one NDJSON request to `/api/compare`. Switching back to a previously opened tab reuses its results.
 
-**Find better deals** is available on cart items from Amazon India, Flipkart, Myntra, and Nykaa. It streams the agent's searches and the store pages it checks. Set `CARTFOLIO_AI_PROVIDER=openai` with `OPENAI_API_KEY` and `OPENAI_MODEL` (default `gpt-5-mini`), or set `CARTFOLIO_AI_PROVIDER=gemini` with `GEMINI_API_KEY` and `GEMINI_MODEL`. Restart the price agent after switching. Store both keys in the ignored local `.env`. This setting applies to the dashboard's live price agent. The research CLI uses Gemini. The agent lives in `shopping_agent/live_prices.py`:
+- **Same product** checks the original item and other sellers for the same new product and selected attributes.
+- **Something similar** checks compatible substitutes and other variants. The ranking combines purpose (40%), feature coverage (25%), price (20%), seller evidence (10%) and rating confidence (5%). Differences and missing specifications appear on each card.
+- **Second-hand** requires explicit condition evidence. Used, refurbished, renewed and open-box listings keep separate labels. Shoppers should confirm condition and warranty with the seller.
 
-1. Gemini with Google Search finds listings at any Indian store. Only the URLs Google cites are used, because links Gemini writes in its own text can be made up. Price trackers, reviews and news sites are skipped. The search prompts name specialist stores for the kind of product (for example Croma and Vijay Sales for electronics, Nykaa and Purplle for beauty), which only steers the search; every store still passes the same checks.
-2. [Scrapling](https://github.com/D4Vinci/Scrapling) reads each page. It tries HTTP first and renders eligible JavaScript pages in a browser if needed. The agent favors distinct sellers, starting with up to 22 candidate pages and allowing up to 40 pages total within 90 seconds. Up to eight HTTP fetches and three browser renders run at once, with separate limits, so slow renders don't hold up quick pages. From a store's results or catalog page it opens up to five best-matching listings. When that page has fewer than two matches, it also opens the next results page (one extra page per store). Until six stores have confirmed in-stock prices, the agent searches again in up to two more rounds. First it looks for sellers beyond those already checked, starting right away if the first search found fewer than six stores. Then it searches with different wording: the product's model number (for example `SM-S931B`, kept only when the cart title contains it) or the cart's full title. Only individual product pages with matching evidence become offer cards. The same listing reached through two URLs is shown once. Without permission, stores' own search pages aren't used: most Indian stores disallow them in robots.txt, and the rest build results with JavaScript. See **Stores that gave permission** below.
-3. Gemini reads the cleaned page text (Scrapling strips hidden prompt-injection text). A card is shown only when the page contains the price and the store's delivery wording, the MRP appears next to the price, and the image comes from the page itself. Most stores show a delivery date only after a pincode is entered, so many cards say **Delivery estimate unavailable**.
+For local development put `CARTFOLIO_AI_PROVIDER=openai`, `OPENAI_API_KEY` and the desired `OPENAI_MODEL` in the ignored `.env.agent`. Alternatively use `CARTFOLIO_AI_PROVIDER=gemini`, `GEMINI_MODEL`, `GEMINI_API_KEY` and `BRAVE_SEARCH_API_KEY`. Gemini interprets pages and Brave supplies discovery URLs. The separate legacy JSON comparison API remains available for existing clients.
 
-**Listing accuracy.** When a page's product data lists several variants at different prices, only the offer that names the cart's variant (for example "Navy 256 GB") counts. If no offer names it, the price must also be the one the page shows, so another variant's price can't slip onto the card. Stock comes from the page's product data when it states it, rather than from the AI's reading of the page. Ratings (scaled to five, ignored without a review count) and the offer's seller also come only from the product data. The panel shows them on the card and offers a **Top rated** sort, which weighs ratings by their number of reviews.
+Use the same random `CARTFOLIO_AGENT_TOKEN` of at least 32 characters in `.env.agent` and `.env.local`. In `.env.local` also set `CARTFOLIO_COMPARE_ENABLED=1` and `CARTFOLIO_AGENT_URL=http://127.0.0.1:8090`. Install the Python dependencies and both browser engines in the virtual environment with `python -m pip install -r shopping-agent.requirements.txt`, `python -m playwright install chromium` and `python -m patchright install chromium`. Run `npm run agent` and start the dashboard separately. Restart the agent after Python changes. Hosted installations can build `shopping_agent/Dockerfile` from the project root and serve it over HTTPS.
 
-**Best deals.** A delivery charge is kept only when the page states it and the quoted words show the amount. "Free delivery" counts only when no order minimum above the item's price applies. The panel ranks results by total cost (price plus stated delivery). On Exact match, a price below half of the other stores' prices and the cart price is flagged **Unusually low price** and listed last, because fake shops often do this. A flagged listing is never shown as the cheapest. This logic is in `lib/deals.ts`.
+By default the agent follows each store's robots.txt. If every store it opens has given permission, set `CARTFOLIO_STORES_PERMITTED=1` in `.env.agent`. It then skips robots.txt and also searches the stores in `shopping_agent/stores.py` directly. CAPTCHAs, challenges and refused requests are still skipped.
 
-**Reused work.** The agent process keeps short-lived caches: each title's search plan (24 hours, shared by all three tabs), robots.txt rules (1 hour), stores that answered with a challenge (skipped for 30 minutes), and finished checks that confirmed prices (10 minutes). Reopening the same search replays the finished check instantly, and the footnote offers **Check prices again**. **Try again** and edited searches always run fresh. `node scripts/deals-ui-smoke.mjs` renders the panel against a fake agent on an in-memory demo database.
+**Second-hand sites.** The Second-hand tab runs one extra web search limited to eBay, Facebook Marketplace and each market's other big resale sites (`RESALE` in `shopping_agent/stores.py`), and opens the search pages of those that have one listed there. Many of them block automated visits or need a sign-in, and the agent never signs in. Listings it finds but can't open appear as unchecked links under **More places to look**, next to one-tap searches for each site (`lib/resale.ts`).
 
-Install the agent's dependencies in its virtual environment, including Scrapling, then the browsers: `python -m pip install -r shopping-agent.requirements.txt`, `python -m playwright install chromium` and `python -m patchright install chromium`. Run the service from that environment (for example `.venv\Scripts\python.exe -m uvicorn shopping_agent.service:app --host 127.0.0.1 --port 8090`) without `--reload`, because the browser needs uvicorn's default event loop on Windows. A run takes roughly 15–90 seconds. It makes 3–4 web searches and about 3–8 other Gemini calls. Run the tests with `python -m unittest shopping_agent.test_live_prices shopping_agent.test_quality shopping_agent.test_permissions`.
+**Similar products.** The Similar tab asks the AI to name rival products from other brands and other models from the cart's brand (`Gemini.alternatives`), then searches for each by name (`named_prompt` in `shopping_agent/wording.py`). The names only steer the search: every result still has to pass the product, price and stock checks. Any still missing are searched for once more. If the AI can't name any, the tab searches by kind of product.
 
-**Search wording.** Before searching, Gemini turns the cart title into the brand, model and the variant details that matter (storage, RAM, colour, size, pack), then writes a shorter shopping query, for example *Samsung Galaxy S25 256 GB Navy* instead of the full listing title. The plan is used only when its brand and model appear in the title; otherwise the agent searches with the title itself. The panel shows the wording, and **Edit** re-runs the search with the shopper's own words. Matching uses the same details: a page can only conflict on an attribute the cart title states.
+**Stores that refuse the agent.** Matching products found at a store that refuses the agent appear as unchecked links under **More places to look**. The agent's terminal prints why each page was skipped.
+
+**Search wording.** Each tab asks a different question, defined in `shopping_agent/wording.py`. **Exact** searches for the brand, model, generation and variant, sold new. **Similar** searches for the kind of product (for example "smart speaker") and never the cart's own brand or model, and opens other brands and lower prices first. **Second-hand** searches for the model without its colour, used or refurbished. If the AI's plan is missing or doesn't fit the title, the same wording is built from the title. Run `python -m shopping_agent.eval_queries` to review the AI's wording. When the AI or web search is unavailable and nothing was found, the dashboard says so instead of showing 0 results.
+
+The agent reads signed-out public pages in the source market. It prioritizes product pages and allowed merchant searches, checks up to 40 pages, and returns partial results at the 75-second deadline. Simultaneous identical streams share work in one worker. Closing the last reader cancels that work. Complete nonempty results can be replayed for ten minutes, as can partial results with at least three confirmed stores. A run counts as partial when the search is cut short or more than a quarter of its pages could not be read. Retrying bypasses the result cache.
+
+**Verification and ranking**
+
+The selected offer must support its price in the requested currency. Missing attributes, condition or stock are shown under Needs confirmation. A retailer page that states no condition and shows no sign of second-hand stock is labeled **New (not stated)** and can be ranked. Person-to-person and second-hand sites must state the condition. Contradictory matches are excluded. In **Something similar** only a different kind of product, audience, connection or compatibility excludes a listing. A size or capacity that differs is listed under Needs confirmation, and one the page leaves out becomes a note such as "Check that size M is available". Preorders, backorders, unavailable inventory, and unusually low prices cannot win recommendations. A confirmed total includes the stated delivery charge for one unit. Unknown shipping only qualifies for a listed-price comparison. A listed price more than 10% below the lowest confirmed total leads the results, labeled as before delivery, with the confirmed total shown beside it. Cart differences use the last captured unit price and exclude any unpublished checkout charges. Best overall requires independent seller evidence from the optional merchant registry.
+
+**Testing**
+
+Run `python -m shopping_agent.benchmark` to replay 192 offline decisions across 12 product families and two markets. These synthetic fixtures exercise verification with deliberately incorrect extraction responses. They do not measure real-world search coverage. Run `python -m unittest discover -s shopping_agent -t .`, `npm run typecheck`, `npm test` and `npm run test:deals-ui` with the browser paths configured. The UI test starts an isolated in-memory dashboard and fake agent. Stop other Next development servers in the same folder or use a separate working copy. The optional `python -m shopping_agent.eval_queries` calls the configured AI provider and consumes quota. The optional `python scripts/evaluate-live.py [case …]` runs real searches for very different products (slippers, a kurta, a chair, foundation, a used phone and more) and fails any that ends with fewer than two confirmed, in-stock listings.
+
+The final stream event includes counts for checked pages, found offers, confirmed in-stock offers and rejected listings, plus `partial`, `firstOfferMs`, `durationMs` and, for a replay, `cachedAt`. Exclude replays from latency measurements. A missing first-offer time means no confirmed in-stock offer was found.
 
 **Stores that gave permission.** Copy `shopping_agent/store_permissions.example.json` and point `CARTFOLIO_STORE_PERMISSIONS_FILE` at your copy. Add one entry per store whose owner gave you written permission, with `approved: true`, `granted_on` (the date) and `evidence` (for example the email and its reference). For listed stores, the agent:
 
@@ -44,25 +95,6 @@ A store's search page is visited before the web-search results and still works w
 
 **MobiYa product pages.** Set `CARTFOLIO_MOBIYA_CRAWL=1` on the agent when MobiYa has granted crawling permission. This covers public product detail pages on `mobiya.store` and `www.mobiya.store`. The agent checks each redirect destination independently. Other URLs follow their own robots.txt rules. HTTP access blocks and parked storefronts are skipped.
 
-**How search wording is chosen.** Gemini can't be retrained from this app, so its planning instructions include worked examples (`PLAN_INSTRUCTIONS` and `PLAN_EXAMPLES` in `shopping_agent/live_prices.py`). The code then checks its answer: the brand and any model must appear in the title, repeated or invented attributes are dropped, and a generic product's Similar query must name the product type without the brand. Bags, clothing, bedding, furniture and home decor are always treated as generic. To check wording on a set of real titles after changing the instructions, run `.venv\Scripts\python.exe -X utf8 -m shopping_agent.eval_queries`; it uses about 12 Gemini calls and prints each plan with what passed.
-
-**How prices are checked.** The agent reads each page as a signed-out shopper at the store's default location. Discounts a store applies to a signed-in account (for example Flipkart's "₹240 off applied for you") and delivery to the shopper's pincode can differ, and the panel says so. Checks happen only on the listing itself: page text after the first "similar products" or ad strip is cut off.
-- When the page's structured product data describes a single product, its price is used, even if Gemini read a different number.
-- Otherwise Gemini must quote the price as written, and the quote must be in the listing.
-- The variant's colour comes from the page's product data or its "Selected colour" label, not from colour swatches.
-- A Wired item doesn't match a Wireless page, and a Pro or Ultra page doesn't match a base model.
-- A lower "with offers" price (bank, card or coupon offers) is shown separately only when the page states it.
-
-**Results layout.** On desktop, results show in a grid and can be sorted by lowest price, fastest delivery (Exact match) or biggest discount. On phones they stay in a swipeable row.
-
-**Google Search grounding.** Gemini's Grounding with Google Search finds the store pages. Google's Gemini API terms list "using Links to identify destination pages for crawling or scraping" as a violation, and this agent opens the pages that grounding links to. That was a deliberate choice for now. The Brave Search API, already supported in `providers.py`, could replace grounding for discovery. The panel no longer shows Google's search suggestions.
-
-**Tabs.** Each tab runs its own search the first time it's opened and keeps its results:
-
-- **Exact match** finds the same item sold new. Used and refurbished listings are excluded.
-- **Similar** depends on the product. For products with a model name (phones, keyboards, earbuds), it finds other colours, sizes or storage options of that model. For products without one (bags, clothing, home items), it searches by product type, for example *gym duffel bag*, and shows that type from any brand. It also opens up to three linked products of that type from category pages and "similar products" strips. A listing must be that type by both Gemini's reading and its title; a bag whose title names a rucksack or backpack first doesn't count as a duffel bag. When the shopper edits the wording, listings that match it are shown.
-- **Second-hand** finds used listings (for example OLX and ORUphones) and refurbished sellers (for example Cashify and Amazon Renewed). When Google returns a classifieds results page, the agent opens up to three individual listings on it whose link text names the brand and model, checking robots.txt for each. A listing must say on the page that it's used or refurbished. Storage, RAM and model must match; a different colour is allowed and shown on the card. Only the price, title, condition and the area the listing shows are kept, never seller names or phone numbers. Classifieds listings show no delivery date. eBay blocks automated access and isn't searched.
-
 **Saved lists.** **Save** on any result adds it to a named list. Lists appear under **Saved** in the sidebar and keep a snapshot of the title, store, price, condition, variant and link from when it was saved. Saving the same listing again refreshes its snapshot. Lists are per account (up to 25 lists of 100 items), and **Delete cart data** removes them. Apply `supabase/migrations/002_saved_lists.sql` after `001_cartfolio.sql` in each Supabase project; the local pilot applies both automatically.
 
 
@@ -72,7 +104,7 @@ Search by product, variant, or retailer. Sort products within each retailer by p
 
 ## Test a retailer in your Chrome profile
 
-The India storefront pilot includes Adidas, Nike, Reebok, and PUMA. Enable each store in the Chrome extension and accept its site access prompt. Cartfolio reads the existing bag and updates after **Add to Bag** or **Add to Cart**. Quantity changes and removals sync when you edit the retailer's bag. Reebok's opt-in includes its shared ABFRL bag host. Cartfolio reads Reebok items from the bag step.
+The India storefront pilot includes Adidas, Nike, Reebok, and PUMA. Supported stores turn on after pairing. Open a retailer's bag to sync existing items. Cartfolio also updates after **Add to Bag** or **Add to Cart** and when you edit the bag. The Reebok reader uses the bag step on its shared ABFRL host.
 
 Install Node.js 24 or newer and open a terminal in this folder.
 
@@ -82,21 +114,40 @@ npm run extension
 npm run demo
 ```
 
-1. Open [the dashboard](http://127.0.0.1:3000) in desktop Chrome.
-2. In `chrome://extensions`, click **Reload** on the previously loaded Cartfolio extension. For a first installation, enable **Developer mode**, select **Load unpacked**, and choose `extension-dist/demo`.
-3. Open **Cartfolio** from Chrome’s Extensions menu. If needed, select **Pair Chrome**, then enter the displayed code on the pairing page. Enable the retailer you want to test and allow access to that site in Chrome.
+1. Open [the dashboard](http://127.0.0.1:3000) in desktop Chrome or Brave.
+2. In `chrome://extensions` or `brave://extensions`, click **Reload** on the previously loaded Cartfolio extension. For a first installation, enable **Developer mode**, select **Load unpacked**, and choose `extension-dist/demo`.
+3. Open **Cartfolio** from Chrome’s Extensions menu. Select **Pair Chrome** if needed and enter the code on the pairing page. Supported stores are turned on automatically, and previously paused stores keep their settings. Approve Chrome's updated access if the browser requests it.
 4. Refresh an open Amazon.in tab. Use **Add to cart** on a search result without opening its product page. Switch to Cartfolio to see the add; an open dashboard tab updates without a reload. Try a second product, then open Amazon’s cart to confirm all lines and quantities, including any items already there before capture was enabled.
-5. To test Nykaa, enable **Nykaa** in the extension and use **Add to Bag** on Nykaa. The dashboard updates from a background read of the shopping bag. Opening the bag also syncs existing items, quantity changes, and removals.
+5. To test Nykaa, use **Add to Bag** on Nykaa. The dashboard updates from a background read of the shopping bag. Opening the bag also syncs existing items, quantity changes, and removals.
 
 The dashboard starts empty and stores observations locally in Postgres through PGlite under the ignored `.demo-data` directory. Amazon India and Flipkart can sync a confirmed add from the product or results page. Cartfolio can also read the retailer’s cart in a temporary background tab after an add. Flipkart gets up to two follow-up reads to catch delayed updates, and a cart the shopper opens takes priority over background checks. Flipkart's cart page renders only after an animation frame, which Chrome never runs in a background tab. A small page-world script (`extension/reader-shim.ts`, registered for `/viewcart` only) runs those callbacks on a timer while the tab is hidden, so the background read can see the cart. Cart entries with no observed delivery estimate say **Estimate unavailable**. Relative promises such as “Tomorrow” are recorded as calendar dates in India time at capture.
 
+Amazon Canada is included under the Amazon switch. When Amazon is **Partially enabled** after an update, turn it on and allow access to the additional Amazon storefronts. Each storefront keeps its own cart, currency, and history. Local carts and saved lists from an earlier device are available here if its local database was transferred or they were saved to a hosted Cartfolio account. You can also open the current carts on the retailer sites to import them into this dashboard.
+
+Use **Sync enabled carts** in the extension to refresh retailers you already track. When a store shows **Waiting for the first cart read** or **Open the cart to refresh**, open the cart while signed in to that retailer and set a delivery location if the store requires one. Cartfolio keeps your last confirmed cart when a shop requires verification or the cart page is incomplete.
+
 The sidebar uses official brand assets from [Amazon India](https://www.amazon.in/favicon.ico), [Flipkart](https://www.flipkart.com/favicon.ico), and the published app listings for [Myntra](https://play.google.com/store/apps/details?id=com.myntra.android) and [Nykaa](https://play.google.com/store/apps/details?id=com.fsn.nykaa). Product photos use allowlisted retailer image URLs and load without a dashboard referrer.
+
+## Google sign-in
+
+Cartfolio talks to Google directly, so sign-in works with the local database and needs no Supabase project.
+
+1. In [Google Auth Platform](https://console.cloud.google.com/auth/overview), choose or create a project and fill in the app name and support email. Choose **External** as the audience.
+2. Under **Clients**, create a client of type **Web application**. Add `http://127.0.0.1:3000/api/auth/google/callback` as an authorized redirect URI. For a hosted site, also add its HTTPS origin followed by `/api/auth/google/callback`. The address must match exactly: `localhost` and `127.0.0.1` count as different addresses.
+3. Put the client ID and secret in the ignored `.env.local` as `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. On a hosted site, also set `CARTFOLIO_SESSION_SECRET` to at least 32 random characters. Changing that secret signs everyone out.
+4. Under **Audience**, an app in **Testing** only lets in the test users listed there. Select **Publish app** to let anyone with a Google account sign in. Google enables that button once **Branding** has a public home page and privacy policy link, so the site must be hosted first. Cartfolio asks only for the account identifier and email.
+
+**Continue with Google** appears once both values are set, and the local admin form moves behind **Use the admin account instead**. Each Google account has its own carts and paired Chrome profile, separate from the admin account. A session lasts 30 days.
+
+Run `npm run test:google` to check the whole flow in a browser against a stand-in for Google. It uses its own port and a temporary database. Stop other Next development servers in the same folder first, or use a separate working copy.
 
 ## Other stores (web stores)
 
+**Popular stores** includes regional storefronts such as Nike, PUMA, IKEA, Adidas, Reebok, Best Buy, Costco, eBay, and SHEIN, plus additional Amazon markets. Walmart and Target have their own entries with regional cart links in the main store list. Cartfolio stores each market's cart and currency separately. A retailer's selected country, sign-in, and delivery location determine which cart the site will show.
+
 Besides the dedicated readers above, Cartfolio can follow the cart on almost any shopping site. Each site is a *web store* with the id `web:<registrable domain>` (for example `web:ajio.com` or `web:plainstore.co.uk`).
 
-- **Turning a store on.** Open the Cartfolio popup on the shop's page and choose **Track this store**, or switch on one of the **Popular stores** (AJIO, Tata CLiQ, Croma, Reliance Digital, JioMart, Snapdeal, FirstCry, Lenskart, Decathlon, IKEA, Blinkit, Zepto, Swiggy Instamart, BigBasket, Walmart, Target, Best Buy, Etsy, AliExpress, Shein, noon and Costco). Chrome asks for access to that one site; the manifest lists `https://*/*` only as an optional permission, so installing the extension grants no site access. Turning the store off removes the access again. An account can track up to 60 web stores.
+- **Adding a new shop.** The extension asks for HTTPS site access at installation so it can offer **Track this store** on an unfamiliar shop's page. It checks shopping cues locally. Cart sync starts after you select **Track this store**. Choosing **Not now** hides that shop's prompt for 30 days. Turn off **New-store prompts** in the extension to stop the invitations. An account can track up to 120 additional web storefronts.
 - **How the cart is read**, first match wins:
   1. The shop platform's own cart JSON, fetched from the shop's page with the shopper's session: Shopify `/cart.js`, WooCommerce Store API, Magento customer sections and BigCommerce storefront carts. Adds, quantity changes and removals are picked up without opening the cart.
   2. A cart recipe: declarative selectors (or a JSON endpoint) bundled in `extension/recipes/` or learned by the AI.
@@ -128,14 +179,13 @@ Run `npm run test:nykaa` against the same isolated pilot setup. It checks the sw
 
 Run `npm run test:athletic` against the isolated loopback pilot with the regular extension build. It exercises existing bags, automatic adds, quantities, removals, and the Reebok brand and checkout-step boundaries.
 
-## Deploy to staging and production
+## Deploy on Railway
 
-1. Create distinct Supabase projects with the Mumbai region selected. Apply the SQL files in `supabase/migrations/` in numeric order. Set up Google OAuth in Supabase and Google Cloud. Add the deployed dashboard origin and `/api/auth/callback` to the Supabase redirect configuration. Use OAuth test users for the staging beta.
-2. Import the app into Vercel. The included config selects Mumbai compute. Set the values from `.env.example` and keep `DATABASE_URL` server-side. Use the Supabase transaction pooler/database credentials with TLS and pooler-compatible settings. The server connection needs query and write rights in the private `cartfolio` schema. Deploy with the demo environment disabled. Confirm `/api/health` returns 200 and exercise account sign-in and callback handling on the deployed origin.
-3. Set `CARTFOLIO_ORIGIN` to the HTTPS app origin and build with `npm run extension -- --production`. Package the contents of `extension-dist/production` for Chrome Web Store. Set `CHROME_EXTENSION_ID` in Vercel to the ID assigned to that build's Chrome Web Store item. For an unpacked private test build, use its installed extension ID in the staging deployment.
-4. Review retailer terms and obtain authorization where required. In staging, enable a reviewed adapter by setting that retailer’s `live_enabled` to `true` in `cartfolio.store_flags`. Test a real authorized desktop session for each retailer, including variants, a confirmed add, quantity changes, a removal, an empty cart, missing estimates, single dates, ranges, and blocked or unavailable carts. Verify the displayed price is the retailer’s unit price and that captured delivery dates are scoped to the correct line and current shipping selection. Adjust the versioned selectors as required by that evidence.
-5. Run a private beta. Confirm backups and restore in staging, rehearse rollback, set an uptime check on `/api/health`, and alert on sustained `request_failed` and per-store `cart_confirmation_needed` log events. Before submission, review the privacy policy for the actual operator, add a support contact, document retention in backups and logs, verify store listing disclosures and permission justifications, and provide the reviewer with test credentials and steps.
-6. Release publicly only after all four integrations clear retailer review, pass real end-to-end testing, and Chrome Web Store review succeeds. Production retailer flags default to off. To pause a faulty integration, set only that store’s `live_enabled` to `false`. The API rejects its queued writes and the extension removes its registered script when it next refreshes.
+1. Create a Railway project with `web`, `agent`, and `Postgres` services. Deploy the repository root to both application services. The web service uses the root `Dockerfile`, `PORT=3000`, and a public HTTPS domain. Set the pre-deploy command to `node scripts/migrate.mjs` and the health check to `/api/health`. The migration command records applied migrations in Postgres.
+2. Set the agent’s `RAILWAY_DOCKERFILE_PATH` to `shopping_agent/Dockerfile`, its `PORT` to `8090`, and its Railway health check to `/health`. Leave the agent on Railway’s private network. Configure `CARTFOLIO_AGENT_TOKEN` with a random secret and set the model and credentials for the selected `CARTFOLIO_AI_PROVIDER`.
+3. On `web`, set `DATABASE_URL` to `${{Postgres.DATABASE_URL}}`, `CARTFOLIO_AGENT_URL` to `http://${{agent.RAILWAY_PRIVATE_DOMAIN}}:8090`, and `CARTFOLIO_AGENT_TOKEN` to `${{agent.CARTFOLIO_AGENT_TOKEN}}`. Set `CARTFOLIO_COMPARE_ENABLED=1` to enable price comparisons. Set the HTTPS `NEXT_PUBLIC_APP_ORIGIN`, Google client ID and secret, and a stable `CARTFOLIO_SESSION_SECRET` with at least 32 random characters. Add the HTTPS `/api/auth/google/callback` redirect to the Google client. Railway disables local admin sign-in and fixtures.
+4. Set `CARTFOLIO_ORIGIN` to the HTTPS app origin and run `npm run extension -- --production`. ZIP the files inside `extension-dist/production` with `manifest.json` at the archive root. Upload the ZIP to the Chrome Web Store and set `CHROME_EXTENSION_ID` on `web` to the item ID assigned by Google. An unpacked test build uses its own ID.
+5. Review retailer terms and use an authorized desktop session for each live retailer test. Enable each reviewed integration in `cartfolio.store_flags` and check adds, quantity changes, removals, empty carts, and incomplete reads. Production retailer flags default to off. Pausing a flag causes the API to reject queued writes and the extension to stop reading that store on its next settings refresh.
 
 ## Capture and sync details
 
@@ -146,6 +196,6 @@ Run `npm run test:athletic` against the isolated loopback pilot with the regular
 - The moment a retailer acknowledges an add, open dashboards in the same profile show the product (name, price and photo from the page the shopper clicked) as an **Added … Syncing details** card, and mark the store **Updating…**. The card is display-only: it is not saved or added to history, and it is replaced when the store's cart read is saved, or removed after 25 seconds. With a 1-second cart page, the product shows about 0.1 seconds after the retailer's acknowledgement, and the complete cart is saved about 1.5 seconds after it.
 - After a shopper uses an add or quantity control, that tab may report the change for 15 seconds even if they switch tabs before the retailer finishes updating, for example to check the dashboard.
 - The extension queues up to 25 observations on disk. The worker retries on Chrome startup, popup refresh, new captures, and its one-minute timer. Pausing discards pending observations for that store. If the queue fills, reopen the cart after reconnecting. Older documents are ignored after a newer document is accepted; reload the retailer’s cart to refresh a stale tab.
-- The web dashboard uses Supabase authentication. Extension credentials are stored separately and scoped to the paired Chrome profile. Disconnecting, replacing the profile, or deleting cart data invalidates the credential. Deleting cart data clears all captured items and history from active storage.
+- The web dashboard keeps its session in a signed, HTTP-only cookie. Extension credentials are stored separately and scoped to the paired Chrome profile. Disconnecting, replacing the profile, or deleting cart data invalidates the credential. Deleting cart data clears all captured items and history from active storage.
 
-The private Amazon pilot and automated browser regression can run locally. The hosted Supabase/Google flow, the other retailer integrations, and the public rollout still require external verification and release approval.
+The private Amazon pilot and automated browser regression can run locally. Google sign-in on a hosted origin, the other retailer integrations, and the public rollout still require external verification and release approval.

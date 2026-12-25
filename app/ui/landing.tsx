@@ -8,9 +8,14 @@ import { coreStoreIds as storeIds, stores, type StoreId } from "@/lib/cart";
 import { Brand } from "./brand";
 import { StoreMark } from "./cart-workspace";
 import { type ArtKind, ProductArt } from "./product-art";
+import { AdminLogin } from "./admin-login";
+import { GoogleButton } from "./google-button";
 import { PricingSection } from "./pricing-section";
 
-type Props = { demo: boolean; busy: boolean; problem: string; onStart: () => void };
+type Props = {
+  demo: boolean; admin: boolean; google: boolean; adminEmail: string;
+  busy: boolean; problem: string; onStart: () => void; onGoogle: () => void; onAdmin: (email: string, password: string) => void;
+};
 
 type MockItem = { art: ArtKind; name: string; variant: string; price: string; store: StoreId; when: string; soon?: boolean };
 const mockItems: MockItem[] = [
@@ -22,7 +27,7 @@ const mockItems: MockItem[] = [
 
 const faqs = [
   { q: "Which stores does Cartfolio support?",
-    a: "Amazon, Flipkart, Myntra and Nykaa have dedicated readers. On any other shopping site, such as AJIO, Croma, Walmart or a small independent shop, choose Track this store in the Chrome extension and allow access to that site. You can switch each store on or off at any time." },
+    a: "Supported stores including Amazon, Flipkart, AJIO, Walmart and Target turn on when you pair Chrome. On unfamiliar shops, Cartfolio can show a Track this store prompt on the page. You can pause stores or turn off these prompts in the extension." },
   { q: "Do I need to give Cartfolio my store passwords?",
     a: "No. Cartfolio never asks for retailer credentials. The extension reads the cart page you already see in your own signed-in browser. It doesn't place orders or change your cart." },
   { q: "Where do delivery dates come from?",
@@ -50,7 +55,7 @@ function spotlight(event: ReactPointerEvent<HTMLElement>) {
 const sections = [["features", "Features"], ["how", "How it works"], ["privacy", "Privacy"], ["pricing", "Pricing"], ["faq", "FAQ"]] as const;
 
 /** Full-width header that morphs into a floating capsule on scroll, with a sliding active-section pill. */
-function Nav({ demo, busy, onStart }: { demo: boolean; busy: boolean; onStart: () => void }) {
+function Nav({ demo, admin, busy, onStart }: { demo: boolean; admin: boolean; busy: boolean; onStart: () => void }) {
   const [scrolled, setScrolled] = useState(false);
   const [active, setActive] = useState<string | null>(null);
   const [pill, setPill] = useState<{ left: number; width: number } | null>(null);
@@ -87,14 +92,14 @@ function Nav({ demo, busy, onStart }: { demo: boolean; busy: boolean; onStart: (
         {sections.map(([id, label]) => <a key={id} href={"#" + id} aria-current={active === id ? "true" : undefined}>{label}</a>)}
       </nav>
       <button className="button primary lp-nav-cta lp-shine" disabled={busy} onClick={onStart}>
-        {demo ? "Open dashboard" : "Get started"} <ArrowRight size={16} /></button>
+        {admin ? "Admin sign in" : demo ? "Open dashboard" : "Get started"} <ArrowRight size={16} /></button>
       <span className="lp-progress" aria-hidden="true" />
     </div>
   </header>;
 }
 
 /** Single-open accordion with a smooth height transition and a plus that turns into a minus. */
-function Faq({ demo, busy, onStart }: { demo: boolean; busy: boolean; onStart: () => void }) {
+function Faq({ demo, admin, busy, onStart }: { demo: boolean; admin: boolean; busy: boolean; onStart: () => void }) {
   const [open, setOpen] = useState<number | null>(0);
   return <div className="lp-faq-list">
     {faqs.map((faq, index) => {
@@ -109,7 +114,7 @@ function Faq({ demo, busy, onStart }: { demo: boolean; busy: boolean; onStart: (
       </div>;
     })}
     <div className="lp-faq-cta"><strong>Ready to see all your carts together?</strong>
-      <button className="button primary lp-shine" disabled={busy} onClick={onStart}>{demo ? "Open dashboard" : "Get started"} <ArrowRight size={16} /></button></div>
+      <button className="button primary lp-shine" disabled={busy} onClick={onStart}>{admin ? "Admin sign in" : demo ? "Open dashboard" : "Get started"} <ArrowRight size={16} /></button></div>
   </div>;
 }
 
@@ -187,16 +192,25 @@ function PhoneMock() {
   </div>;
 }
 
-export function Landing({ demo, busy, problem, onStart: start }: Props) {
+export function Landing({ demo, admin, google, adminEmail, busy, problem, onStart: openLocal, onGoogle, onAdmin }: Props) {
+  // Google leads whenever it is set up. The admin form and local dashboard lead only on a machine without it.
+  const googleFirst = google || (!admin && !demo);
+  const adminFirst = admin && !googleFirst;
+  const demoFirst = demo && !googleFirst;
+  const start = googleFirst ? onGoogle : openLocal;
   const [startedFromPricing, setStartedFromPricing] = useState(false);
+  function focusAdmin() {
+    document.getElementById("admin-login")?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    document.getElementById("admin-email")?.focus();
+  }
   function onStart() {
     setStartedFromPricing(false);
-    start();
+    if (adminFirst) focusAdmin();
+    else start();
   }
-  const startLabel = busy ? "Opening…" : demo ? "Open local dashboard" : "Continue with Google";
   return <div className="lp">
     <a href="#lp-main" className="skip">Skip to content</a>
-    <Nav demo={demo} busy={busy} onStart={onStart} />
+    <Nav demo={demoFirst} admin={adminFirst} busy={busy} onStart={onStart} />
 
     <main id="lp-main">
       <section className="lp-hero" aria-labelledby="lp-title">
@@ -214,10 +228,15 @@ export function Landing({ demo, busy, problem, onStart: start }: Props) {
           <h1 id="lp-title">Every cart you’ve filled, <strong>finally</strong> <span className="lp-underline">in one place.</span></h1>
           <p>Cartfolio keeps track of what’s sitting in your carts across every store you shop: photos, prices, quantities and when each item is expected to arrive.</p>
           <div className="lp-cta-row">
-            <button className="button primary lp-cta lp-shine" disabled={busy} onClick={onStart}>{startLabel} <ArrowRight size={18} /></button>
+            {googleFirst && <GoogleButton busy={busy} onClick={onGoogle} />}
+            {demoFirst && !admin && <button className="button primary lp-cta lp-shine" disabled={busy} onClick={openLocal}>
+              {busy ? "Opening…" : "Open local dashboard"} <ArrowRight size={18} /></button>}
+            {demo && (googleFirst || admin) && <button type="button" className="button outline lp-cta-alt" disabled={busy} onClick={openLocal}>Open local dashboard</button>}
             <button type="button" className="button outline lp-cta-alt" onClick={() => scrollTo("how")}>See how it works</button>
           </div>
-          {problem && !startedFromPricing && <p className="notice error" role="alert"><CircleAlert size={17} />{problem}</p>}
+          {problem && !startedFromPricing && googleFirst && <p className="notice error" role="alert"><CircleAlert size={17} />{problem}</p>}
+          {admin && <AdminLogin busy={busy} emailHint={adminEmail} secondary={googleFirst} onSubmit={onAdmin} />}
+          {problem && !startedFromPricing && !googleFirst && <p className="notice error" role="alert"><CircleAlert size={17} />{problem}</p>}
           <ul className="lp-checks">
             <li><Check size={15} strokeWidth={2.6} />No store passwords</li>
             <li><Check size={15} strokeWidth={2.6} />Read-only capture</li>
@@ -279,7 +298,7 @@ export function Landing({ demo, busy, problem, onStart: start }: Props) {
           <article className="lp-cell lp-spot">
             <span className="lp-num">{"{04}"}</span>
             <div className="lp-cell-copy"><Puzzle className="lp-cell-icon" size={22} />
-              <h3>A quiet Chrome extension</h3><p>Turn on the stores you want. It reads your cart as you shop and never touches checkout.</p></div>
+              <h3>A quiet Chrome extension</h3><p>Pair Chrome once and supported stores sync as you shop. Pause any store in the extension.</p></div>
             <div className="lp-art lp-art-popup">
               <div className="lp-popup">
                 <div className="lp-popup-head"><span className="lp-mock-brand"><span><ShoppingBag size={11} /></span>cartfolio<b>.</b></span>
@@ -360,15 +379,15 @@ export function Landing({ demo, busy, problem, onStart: start }: Props) {
         <div className="lp-mobile-art"><div className="lp-mobile-glow" /><PhoneMock /></div>
       </section>
 
-      <PricingSection demo={demo} busy={busy} problem={startedFromPricing ? problem : ""}
-        onStart={() => { setStartedFromPricing(true); start(); }} />
+      <PricingSection demo={demoFirst} admin={adminFirst} busy={busy} problem={startedFromPricing ? problem : ""}
+        onStart={() => { setStartedFromPricing(true); if (adminFirst) focusAdmin(); else start(); }} />
 
       <section className="lp-section lp-faq" id="faq" aria-labelledby="faq-title">
         <header className="lp-head">
           <span className="lp-eyebrow">FAQ</span>
           <h2 id="faq-title">Questions? <strong>Answers.</strong></h2>
         </header>
-        <Faq demo={demo} busy={busy} onStart={onStart} />
+        <Faq demo={demoFirst} admin={adminFirst} busy={busy} onStart={onStart} />
       </section>
     </main>
 
@@ -376,7 +395,7 @@ export function Landing({ demo, busy, problem, onStart: start }: Props) {
       <div className="lp-footer-cta">
         <p className="lp-footer-kicker"><span className="lp-chip-marks">{storeIds.map(store => <StoreMark key={store} store={store} />)}</span>Four stores. One dashboard.</p>
         <h2>Your carts, finally in one place.</h2>
-        <button className="lp-pill" disabled={busy} onClick={onStart}>{demo ? "Open dashboard" : "Get started"}<span><ArrowUpRight size={17} /></span></button>
+        <button className="lp-pill" disabled={busy} onClick={onStart}>{adminFirst ? "Admin sign in" : demoFirst ? "Open dashboard" : "Get started"}<span><ArrowUpRight size={17} /></span></button>
       </div>
       <div className="lp-footer-grid">
         <div className="lp-footer-brand"><Brand />

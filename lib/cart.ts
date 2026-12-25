@@ -1,13 +1,13 @@
 import { z } from "zod";
-import { catalogEntry, currencyCodes, isWebStore, onDomain, prettyDomain, registrableDomain, webCartUrl, webDomain, webImageUrl, webProductUrl, type WebStoreId } from "./web-stores.ts";
+import { catalogEntry, currencyCodes, isWebStore, onDomain, prettyDomain, registrableDomain, storefrontCurrency, webCartUrl, webDomain, webImageUrl, webProductUrl, webStoreFor, type WebStoreId } from "./web-stores.ts";
 
 export { isWebStore, type WebStoreId } from "./web-stores.ts";
 
 export const coreStoreIds = ["myntra", "flipkart", "amazon", "nykaa"] as const;
 export const athleticStoreIds = ["adidas", "nike", "reebok", "puma"] as const;
 export type AthleticStore = typeof athleticStoreIds[number];
-export const marketplaceStoreIds = ["shopsy", "amazon-us", "ebay", "ozon", "desertcart", "meesho", "temu", "amazon-uk", "amazon-de", "amazon-ae"] as const;
-export const amazonStoreIds = ["amazon", "amazon-us", "amazon-uk", "amazon-de", "amazon-ae"] as const;
+export const marketplaceStoreIds = ["shopsy", "amazon-us", "ebay", "ozon", "desertcart", "meesho", "temu", "amazon-uk", "amazon-de", "amazon-ae", "amazon-ca"] as const;
+export const amazonStoreIds = ["amazon", "amazon-us", "amazon-uk", "amazon-de", "amazon-ae", "amazon-ca"] as const;
 export type AmazonStore = typeof amazonStoreIds[number];
 export type MarketplaceStore = typeof marketplaceStoreIds[number];
 export const storeIds = [...coreStoreIds, ...athleticStoreIds, "culture-circle", ...marketplaceStoreIds] as const;
@@ -38,7 +38,8 @@ export const stores = {
   temu: { name: "Temu US", host: "www.temu.com", cart: "/shopping_cart.html" },
   "amazon-uk": { name: "Amazon", host: "www.amazon.co.uk", cart: "/gp/cart/view.html" },
   "amazon-de": { name: "Amazon", host: "www.amazon.de", cart: "/gp/cart/view.html" },
-  "amazon-ae": { name: "Amazon", host: "www.amazon.ae", cart: "/gp/cart/view.html" }
+  "amazon-ae": { name: "Amazon", host: "www.amazon.ae", cart: "/gp/cart/view.html" },
+  "amazon-ca": { name: "Amazon", host: "www.amazon.ca", cart: "/gp/cart/view.html" }
 } as const;
 
 export const priceCurrency = z.enum(currencyCodes);
@@ -51,12 +52,13 @@ export function isMarketplaceStore(store: CartStore): store is MarketplaceStore 
 export function storeCurrency(store: CartStore, items?: readonly Pick<Item, "priceCurrency">[]): PriceCurrency {
   if (isWebStore(store)) {
     const known = priceCurrency.safeParse(catalogEntry(store)?.currency);
-    return known.success ? known.data : items?.find(item => item.priceCurrency)?.priceCurrency ?? "INR";
+    return items?.find(item => item.priceCurrency)?.priceCurrency ?? (known.success ? known.data : storefrontCurrency(store) ?? "INR");
   }
   if (store === "amazon-us" || store === "ebay" || store === "temu") return "USD";
   if (store === "amazon-uk") return "GBP";
   if (store === "amazon-de") return "EUR";
   if (store === "amazon-ae") return "AED";
+  if (store === "amazon-ca") return "CAD";
   return store === "ozon" ? "RUB" : "INR";
 }
 
@@ -86,7 +88,7 @@ export function retailerName(store: CartStore) {
 export function storeLogo(store: CartStore) {
   if (!isWebStore(store)) return "/retailers/" + storeBrand(store) + ".png";
   const entry = catalogEntry(store);
-  return entry ? "/retailers/web-" + entry.domain + ".png" : null;
+  return entry ? "/retailers/" + (entry.logo ?? "web-" + entry.domain) + ".png" : null;
 }
 
 /** Resolve search and saved links by their merchant's domain. */
@@ -94,6 +96,8 @@ export function storeLogoForUrl(input: string) {
   let url: URL;
   try { url = new URL(input); } catch { return null; }
   if (url.protocol !== "https:" || url.port || url.username || url.password) return null;
+  const regional = webStoreFor(url.href);
+  if (regional && catalogEntry(regional)?.logo) return storeLogo(regional);
   const host = url.hostname.replace(/\.$/, "");
   const dedicated = storeIds.find(store => {
     const config = stores[store];
@@ -150,6 +154,10 @@ export const observationSchema = z.discriminatedUnion("kind", [
 export type Observation = z.infer<typeof observationSchema>;
 export type Reading = { kind: "snapshot"; items: Item[] } | { kind: "add"; item: Item } | { kind: "attention" }
   | { kind: "wishlist"; item: Item; saved: boolean } | { kind: "bag-presence"; item: Item } | { kind: "amazon-presence"; item: Item };
+export function cartContents(items: readonly Pick<Item, "key" | "quantity">[]) {
+  return JSON.stringify(items.map(item => [item.key, item.quantity]).sort());
+}
+
 export type Cart = {
   store: CartStore; enabled: boolean; available: boolean; revision: number;
   baseline: boolean; attention: boolean; syncedAt: string | null; items: Item[]; wishlisted: Item[];
@@ -185,7 +193,13 @@ export function myntraBagKey(style: string | null | undefined, size: string | nu
 
 export function productUrl(input: string | null, store: CartStore, demoOrigin?: string): string | null {
   if (!input) return null;
-  if (isWebStore(store)) return webProductUrl(input, webDomain(store));
+  if (isWebStore(store)) {
+    const safe = webProductUrl(input, webDomain(store));
+    if (!safe || catalogEntry(store)?.logo !== "amazon") return safe;
+    const url = new URL(safe);
+    const asin = url.pathname.match(/\/(?:dp|gp\/product)\/([A-Z0-9]{10})(?:\/|$)/i)?.[1];
+    return asin ? url.origin + "/dp/" + asin.toUpperCase() : null;
+  }
   try {
     const url = new URL(input);
     if (url.username || url.password) return null;
@@ -195,12 +209,11 @@ export function productUrl(input: string | null, store: CartStore, demoOrigin?: 
     }
     const host = stores[store].host;
     if (url.protocol !== "https:" || url.port || !storefrontHosts(store).includes(url.hostname)) return null;
-    const productPaths: Record<StoreId, RegExp> = {
-      amazon: /\/(?:dp|gp\/product)\/([A-Z0-9]{10})(?:\/|$)/i,
-      "amazon-us": /\/(?:dp|gp\/product)\/([A-Z0-9]{10})(?:\/|$)/i,
-      "amazon-uk": /\/(?:dp|gp\/product)\/([A-Z0-9]{10})(?:\/|$)/i,
-      "amazon-de": /\/(?:dp|gp\/product)\/([A-Z0-9]{10})(?:\/|$)/i,
-      "amazon-ae": /\/(?:dp|gp\/product)\/([A-Z0-9]{10})(?:\/|$)/i,
+    if (isAmazonStore(store)) {
+      const asin = url.pathname.match(/\/(?:dp|gp\/product)\/([A-Z0-9]{10})(?:\/|$)/i)?.[1];
+      return asin ? "https://" + host + "/dp/" + asin.toUpperCase() : null;
+    }
+    const productPaths: Record<Exclude<StoreId, AmazonStore>, RegExp> = {
       myntra: /^\/[a-z0-9%-]+\/[a-z0-9%+-]+\/[a-z0-9%-]+\/\d+\/buy\/?$/i,
       flipkart: /^\/[a-z0-9%-]+\/p\/[a-z0-9]+\/?$/i,
       nykaa: /^\/[a-z0-9%-]+\/p\/\d+\/?$/i,
@@ -251,7 +264,7 @@ export function productUrl(input: string | null, store: CartStore, demoOrigin?: 
       if (sku && /^\d{10,18}$/.test(sku)) params.set("sku_id", sku);
       return "https://" + host + "/goods.html?" + params;
     }
-    return "https://" + host + (isAmazonStore(store) ? "/dp/" + match[1].toUpperCase() : url.pathname);
+    return "https://" + host + url.pathname;
   } catch { return null; }
 }
 
@@ -273,12 +286,11 @@ export function productImageUrl(input: string | null | undefined, store: CartSto
     const imagePath = /\.(?:jpe?g|png|webp|avif)$/i.test(url.pathname)
       || (store === "puma" && /^\/image\/upload\/[^?#]+\/fnd\/IND\/fmt\/(?:png|jpg|webp)\/[\w%'.-]+$/i.test(url.pathname));
     if (!imagePath) return null;
+    if (isAmazonStore(store)) {
+      const amazonHost = /^(?:m\.media-amazon\.com|(?:ecx|images)\.images-amazon\.com|images-(?:na|eu|fe)\.ssl-images-amazon\.com)$/;
+      return amazonHost.test(url.hostname) && /^\/images\/[IW]\//.test(url.pathname) ? url.origin + url.pathname : null;
+    }
     const hosts = {
-      amazon: /^(?:m\.media-amazon\.com|(?:ecx|images)\.images-amazon\.com|images-(?:na|eu|fe)\.ssl-images-amazon\.com)$/,
-      "amazon-us": /^(?:m\.media-amazon\.com|(?:ecx|images)\.images-amazon\.com|images-(?:na|eu|fe)\.ssl-images-amazon\.com)$/,
-      "amazon-uk": /^(?:m\.media-amazon\.com|(?:ecx|images)\.images-amazon\.com|images-(?:na|eu|fe)\.ssl-images-amazon\.com)$/,
-      "amazon-de": /^(?:m\.media-amazon\.com|(?:ecx|images)\.images-amazon\.com|images-(?:na|eu|fe)\.ssl-images-amazon\.com)$/,
-      "amazon-ae": /^(?:m\.media-amazon\.com|(?:ecx|images)\.images-amazon\.com|images-(?:na|eu|fe)\.ssl-images-amazon\.com)$/,
       flipkart: /^rukminim?\d*\.flixcart\.com$/,
       myntra: /^(?:assets\.myntassets\.com|(?:cdn\.)?myntra\.com)$/,
       nykaa: /^(?:images-static\.(?:nykaa|naikaa)\.com|adn-static[12]\.nykaa\.com|cdn\.nykaa\.com)$/,
@@ -294,7 +306,7 @@ export function productImageUrl(input: string | null | undefined, store: CartSto
       meesho: /^images\.meesho\.com$/,
       temu: /^(?:img|img-2|img-us)\.kwcdn\.com$/
     };
-    if (!hosts[store].test(url.hostname) || (isAmazonStore(store) && !/^\/images\/[IW]\//.test(url.pathname))) return null;
+    if (!hosts[store].test(url.hostname)) return null;
     if (store === "meesho" && !url.pathname.startsWith("/images/products/")) return null;
     return url.origin + url.pathname;
   } catch { return null; }

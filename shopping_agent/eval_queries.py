@@ -1,17 +1,18 @@
-"""Check the search wording Gemini plans for a set of real-world cart titles.
+"""Check the search wording the configured provider plans for a set of real-world cart titles.
 
 Run from the project folder:  .venv\\Scripts\\python.exe -X utf8 -m shopping_agent.eval_queries
-It calls Gemini once per title (about 12 calls) and prints each plan with what passed or failed. Edit
+It calls the provider once per title (about 12 calls) and prints each plan with what passed or failed. Edit
 PLAN_INSTRUCTIONS / PLAN_EXAMPLES in live_prices.py and re-run this to see whether the wording improves.
 """
 
 import asyncio
+import os
 import sys
 
 import httpx
 from dotenv import load_dotenv
 
-from .live_prices import Gemini, Stop, clean_plan, identity_of, squash, usable_plan
+from .live_prices import Gemini, OpenAIPriceProvider, Stop, clean_plan, identity_of, squash, usable_plan
 
 # title, expected kind (or None when either is reasonable), words the similar query must contain
 CASES = [
@@ -21,10 +22,11 @@ CASES = [
     ("HRX by Hrithik Roshan Men Olive Green Slim Fit Joggers", "generic", ["jogger"]),
     ("Nike Brasilia Training Duffel Bag (Medium, 41L)", None, []),
     ("Puma Men's Softride Pro Running Shoes, Black-White, 9 UK", None, []),
-    ("Apple iPhone 16 (Black, 128 GB)", "model", ["iphone 16"]),
-    ("boAt Airdopes 141 Bluetooth TWS Earbuds with 42H Playtime (Bold Black)", "model", ["airdopes 141"]),
+    ("Apple iPhone 16 (Black, 128 GB)", "model", ["smartphone"]),
+    ("boAt Airdopes 141 Bluetooth TWS Earbuds with 42H Playtime (Bold Black)", "model", ["earbuds"]),
     ("Prestige Iris 750 Watt Mixer Grinder with 3 Stainless Steel Jars", None, []),
-    ("Lakme 9 to 5 Primer + Matte Lip Color, Crimson Silk, 3.6g", "model", ["9 to 5"]),
+    ("Lakme 9 to 5 Primer + Matte Lip Color, Crimson Silk, 3.6g", "model", ["lip"]),
+    ("Amazon Echo Dot (5th gen), Vibrant sounding Alexa speaker, Great for bedrooms, Designed for Alexa+, Charcoal", "model", ["speaker"]),
     ("Milton Thermosteel Flip Lid Flask, 1000 ml, Silver", None, ["flask"]),
     ("Urban Ladder Boston Solid Wood Coffee Table (Teak Finish)", None, ["coffee table"]),
 ]
@@ -38,8 +40,8 @@ def check(title, kind, must, plan):
     for word in must:
         if squash(word) not in similar:
             problems.append(f"similar query misses '{word}'")
-    if plan["kind"] == "generic" and squash(plan["brand"]) in similar:
-        problems.append("generic similar query contains the brand")
+    if squash(plan["brand"]) in similar or plan["model"] and squash(plan["model"]) in similar:
+        problems.append("similar query names the cart's own brand or model")
     if not plan["exact_query"] or squash(plan["brand"]) not in squash(plan["exact_query"]):
         problems.append("exact query misses the brand")
     parts = identity_of(plan).split(" · ")
@@ -49,13 +51,14 @@ def check(title, kind, must, plan):
 
 
 async def main():
+    load_dotenv(".env.agent")
     load_dotenv()
     failures = 0
     async with httpx.AsyncClient() as client:
-        gemini = Gemini(client)
+        provider = OpenAIPriceProvider(client) if os.getenv("CARTFOLIO_AI_PROVIDER") == "openai" else Gemini(client)
         for title, kind, must in CASES:
             try:
-                raw = await gemini.plan(title)
+                raw = await provider.plan(title)
             except Stop as error:
                 print(f"ERROR  {title}\n       {error}\n")
                 failures += 1

@@ -1,12 +1,13 @@
 import { type CartStore, coreStoreIds, cultureCircleCart, desertcartCart, isAmazonStore, isWebStore, storeIds, storePermissionPatterns, storefrontHosts, stores, type StoreId } from "../lib/cart";
-import { catalogEntry, registrableDomain, webPermissionPatterns, webStoreFor, type WebStoreId } from "../lib/web-stores";
+import { catalogEntry, registrableDomain, webDomain, webMarket, webPermissionPatterns, webStoreFor, type WebStoreId } from "../lib/web-stores";
 
 declare const __APP_ORIGIN__: string;
 declare const __DEMO__: boolean;
 export const origin = __APP_ORIGIN__;
 export const demo = __DEMO__;
+export const discoveryOrigin = "https://*/*";
 
-/** Registrable domains served by a dedicated adapter, which must never be read as a web store. */
+/** Keep dedicated and sensitive checkout domains on their existing adapters. */
 const dedicatedDomains = new Set(storeIds.flatMap(store => {
   const config = stores[store];
   return [config.host, ..."cartHost" in config ? [config.cartHost] : []].map(host => registrableDomain(host) ?? host);
@@ -20,7 +21,10 @@ export function storeFor(url: string): CartStore | undefined {
 export function webStore(url: string): WebStoreId | undefined {
   if (demo) return undefined;
   const store = webStoreFor(url);
-  return store && !dedicatedDomains.has(store.slice(4)) ? store : undefined;
+  if (!store || dedicatedStoreFor(url)) return undefined;
+  if (new URL(url).origin === origin) return undefined;
+  const domain = webDomain(store);
+  return !dedicatedDomains.has(domain) || domain === "puma.com" || (domain === "temu.com" && webMarket(store)) ? store : undefined;
 }
 
 export function dedicatedStoreFor(url: string): StoreId | undefined {
@@ -29,6 +33,10 @@ export function dedicatedStoreFor(url: string): StoreId | undefined {
     if (demo) return coreStoreIds.find(store => parsed.origin === origin &&
       (parsed.pathname === "/demo/" + store || parsed.pathname.startsWith("/demo/" + store + "/")));
     if (parsed.protocol !== "https:" || parsed.port || parsed.username || parsed.password) return undefined;
+    if (parsed.hostname === "www.temu.com" || parsed.hostname === "temu.com") {
+      const regional = webStoreFor(url);
+      if (regional && webMarket(regional)) return undefined;
+    }
     if (isReebokCart(parsed)) return "reebok";
     if (parsed.hostname === stores.ebay.cartHost && parsed.pathname === "/") return "ebay";
     return storeIds.find(store => storefrontHosts(store).includes(parsed.hostname));
@@ -48,8 +56,13 @@ export function patterns(store: CartStore) {
 
 /** Cart pages where the frame shim lets a hidden reader tab render. */
 export function frameCartPatterns(store: ReaderStore) {
-  if (isWebStore(store)) return [];
-  if (store === "culture-circle" || store === "desertcart" || store === "ebay" || store === "ozon" || store === "temu") return [];
+  if (isWebStore(store)) {
+    const entry = catalogEntry(store);
+    if (!entry || entry.needsLocation) return [];
+    const cart = new URL(entry.cart);
+    return cart.pathname !== "/" && genericCartPath.test(cart.pathname) ? [cart.origin + cart.pathname.replace(/\/$/, "") + "*"] : [];
+  }
+  if (store === "culture-circle" || store === "desertcart" || store === "ebay") return [];
   const config = stores[store];
   const path = config.cart.split("?")[0];
   const hosts = "cartHost" in config ? [config.cartHost] : storefrontHosts(store);
@@ -67,13 +80,15 @@ export function isReaderStore(store: CartStore | undefined): store is ReaderStor
 }
 
 // Paths that are a cart on most shops. A recipe or catalog entry can name a store's own path.
-export const genericCartPath = /(?:^|\/)(?:cart|carts|bag|basket|trolley|viewcart|shoppingcart|shopping-cart|shopping-bag|shoppingbag|my-cart|mycart)(?:\/|\.html?|\.php|\.aspx|$)|\/checkout\/cart|CheckoutCartDisplayView/i;
+export const genericCartPath = /(?:^|\/)(?:cart|carts|bag|basket|trolley|viewcart|shoppingcart|shopping[-_]cart|shopping-bag|shoppingbag|my-cart|mycart|panier|warenkorb|carrito|carrello|carrinho|winkelwagen|koszyk|korzina)(?:\/|\.html?|\.php|\.aspx|$)|\/checkout\/cart|CheckoutCartDisplayView/i;
 
 export function webCartPage(store: WebStoreId, url: URL) {
   const catalog = catalogEntry(store);
   if (catalog) {
     const cart = new URL(catalog.cart);
-    if (cart.pathname !== "/" && url.hostname === cart.hostname && url.pathname.replace(/\/$/, "") === cart.pathname.replace(/\/$/, "")) return true;
+    if (cart.hash) return url.pathname.replace(/\/$/, "") === cart.pathname.replace(/\/$/, "") && url.hash === cart.hash;
+    if ((cart.pathname !== "/" || cart.hostname !== catalog.hosts[0]) && url.hostname === cart.hostname &&
+        url.pathname.replace(/\/$/, "") === cart.pathname.replace(/\/$/, "")) return true;
   }
   return genericCartPath.test(url.pathname);
 }

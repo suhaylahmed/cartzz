@@ -23,7 +23,7 @@
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 17H7A5 5 0 0 1 7 7h2"/><path d="M15 7h2a5 5 0 1 1 0 10h-2"/><line x1="8" x2="16" y1="12" y2="12"/></svg>
       </div>
       <h1 id="pairing-title">Connect this Chrome profile</h1>
-      <p id="pair-intro">Link Chrome to your Cartfolio dashboard, then choose which stores to sync.</p>
+      <p id="pair-intro">Pair Chrome to start syncing supported stores when you shop.</p>
       <button type="button" id="pair" class="primary wide">Pair Chrome</button>
       <div id="verify" hidden>
         <ol class="steps">
@@ -44,22 +44,39 @@
         <h1 id="connected-title">Stores</h1>
         <span id="summary" class="summary"></span>
       </div>
-      <p class="lede">Turn a store on to sync its cart items, prices and delivery estimates. Myntra also syncs wishlist changes.</p>
-      <div id="track" class="track-card" hidden>
-        <span id="track-logo" class="retailer-logo" aria-hidden="true"></span>
-        <div class="retailer-info">
-          <strong id="track-name"></strong>
-          <span id="track-hint" class="state"></span>
-        </div>
-        <button type="button" id="track-button" class="primary small-cta">Track this store</button>
-      </div>
+      <p class="lede">Supported stores start on. Pause any store here. Cartfolio also syncs Myntra wishlist changes.</p>
+      <button type="button" id="sync-carts" class="secondary wide">Sync enabled carts</button>
       <ul id="shops" aria-label="Stores"></ul>
+      <div id="primary-stores">
+        <div class="primary-store">
+          <details>
+            <summary><img class="retailer-logo" src="retailers/web-walmart.com.png" alt="">
+              <span class="retailer-info"><strong>Walmart</strong><span id="walmart-status" class="state"></span></span></summary>
+            <ul id="walmart-regions"></ul>
+          </details>
+          <button type="button" class="switch retailer-switch" id="walmart-switch" data-store="walmart"
+            role="switch" aria-label="Walmart" aria-describedby="walmart-status" aria-checked="false" disabled></button>
+        </div>
+        <div class="primary-store">
+          <details>
+            <summary><img class="retailer-logo" src="retailers/web-target.com.png" alt="">
+              <span class="retailer-info"><strong>Target</strong><span id="target-status" class="state"></span></span></summary>
+            <ul id="target-regions"></ul>
+          </details>
+          <button type="button" class="switch retailer-switch" id="target-switch" data-store="target"
+            role="switch" aria-label="Target" aria-describedby="target-status" aria-checked="false" disabled></button>
+        </div>
+      </div>
       <h2 id="mine-title" class="list-title" hidden>Your other stores</h2>
       <ul id="web-mine" aria-labelledby="mine-title" hidden></ul>
       <details id="popular-wrap" class="popular">
         <summary><span>Popular stores</span><span id="popular-count" class="summary"></span></summary>
         <ul id="web-popular" aria-label="Popular stores"></ul>
       </details>
+      <div id="discovery-setting" class="discovery-option" hidden>
+        <div><strong>New-store prompts</strong><small id="discovery-text"></small></div>
+        <button type="button" id="discovery-toggle" class="secondary">Allow prompts</button>
+      </div>
       <p class="fineprint">Read-only. Cartfolio never places orders or sees your store password.</p>
     </section>
   </main>

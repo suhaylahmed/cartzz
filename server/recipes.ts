@@ -1,7 +1,8 @@
 import { z } from "zod";
-import { recipeSchema, webStoreId, type Recipe, type WebStoreId } from "../lib/web-stores";
+import { recipeSchema, webDomain, webStoreId, type Recipe, type WebStoreId } from "../lib/web-stores";
 import { database } from "./db";
 import { activeDevice, HttpError, rateLimit } from "./repository";
+import { agentEndpoint } from "./agent";
 
 /**
  * Learned cart recipes for web stores. A recipe holds CSS selectors only, so one learned from any shopper's
@@ -16,18 +17,6 @@ export const resultInput = z.strictObject({ store: webStoreId, version: z.int().
 
 type Row = { recipe: Recipe | null; recipe_version: number; recipe_failures: number };
 const maxFailures = 3;
-
-function agent() {
-  const base = process.env.CARTFOLIO_AGENT_URL;
-  const token = process.env.CARTFOLIO_AGENT_TOKEN;
-  if (!base || !token || token.length < 32) return null;
-  try {
-    const url = new URL(base);
-    const local = url.protocol === "http:" && ["127.0.0.1", "localhost"].includes(url.hostname);
-    if ((!local && url.protocol !== "https:") || url.username || url.password || url.pathname !== "/" || url.search || url.hash) return null;
-    return { url: new URL("/cart-recipe", url), token };
-  } catch { return null; }
-}
 
 async function stored(store: WebStoreId) {
   const db = await database();
@@ -57,7 +46,7 @@ export async function learnRecipe(token: string, input: z.infer<typeof learnInpu
   const existing = await stored(input.store);
   const current = usable(existing);
   if (current) return { recipe: current, version: existing!.recipe_version };
-  const config = agent();
+  const config = agentEndpoint("/cart-recipe");
   if (!config) throw new HttpError(503, "Recipe learning is not configured.");
   await rateLimit(db, "recipe-learn-device", device.id, 6, 3_600_000);
   await rateLimit(db, "recipe-learn-store", input.store, 4, 3_600_000);
@@ -65,7 +54,7 @@ export async function learnRecipe(token: string, input: z.infer<typeof learnInpu
   const response = await fetch(config.url, {
     method: "POST", cache: "no-store", redirect: "error",
     headers: { "Content-Type": "application/json", Authorization: "Bearer " + config.token },
-    body: JSON.stringify({ domain: input.store.slice(4), path: input.path, skeleton: input.skeleton }),
+    body: JSON.stringify({ domain: webDomain(input.store), path: input.path, skeleton: input.skeleton }),
     signal: AbortSignal.timeout(45_000)
   }).catch(() => null);
   if (!response?.ok) throw new HttpError(503, "A recipe could not be learned for this store yet.");

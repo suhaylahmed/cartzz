@@ -4,11 +4,11 @@
 //   CARTFOLIO_ORIGIN=http://127.0.0.1:3093 CARTFOLIO_EXTENSION_DIR=<dir> npm run extension
 //   CARTFOLIO_ORIGIN=http://127.0.0.1:3093 CARTFOLIO_EXTENSION_DIR=<dir> node scripts/web-stores-smoke.mjs
 import assert from "node:assert/strict";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { chromium } from "playwright";
-import { webPermissionPatterns } from "../lib/web-stores.ts";
+import { catalogStoreId, retailerRegions } from "../lib/web-stores.ts";
 
 const origin = process.env.CARTFOLIO_ORIGIN || "http://127.0.0.1:3000";
 const shops = {
@@ -17,7 +17,9 @@ const shops = {
   plain: { host: "www.plainstore.co.uk", store: "web:plainstore.co.uk", name: "Plain Store" }
 };
 const qty = { shopify: 1, woo: 2, plain: 1 };
+const nikeQty = { us: 1, ca: 2 };
 let plateGone = false;
+let ridgeQuantity = 1;
 const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="90" height="90"/>';
 
 function shopifyCart() {
@@ -51,8 +53,74 @@ const script = `<script>document.addEventListener('click', async event => {
   else if (act === 'add') document.querySelector('#toast').hidden = false;
 });</script>`;
 
+function nikeFixture(route, url) {
+  const market = url.pathname.startsWith("/ca/") ? "ca" : "us";
+  const locale = market === "ca" ? "/ca/fr" : "";
+  const cart = locale + "/cart";
+  const product = locale + "/t/fixture-trainer";
+  if (url.pathname.endsWith("/fixture-update")) {
+    nikeQty[market] = url.searchParams.get("action") === "remove" ? 0 : nikeQty[market] + 1;
+    return route.fulfill({ contentType: "text/plain", body: "ok" });
+  }
+  const link = `<header><a aria-label="Cart" href="${cart}">${nikeQty[market]} items</a></header>`;
+  const line = `<article data-cart-item-id="same-sku"><a href="${product}">Fixture Trainer</a>
+    <span>${market === "ca" ? "$129.95" : "$99.95"}</span>
+    <input type="number" aria-label="${market === "ca" ? "Quantité" : "Quantity"}" value="${nikeQty[market]}">
+    <button data-act="remove">${market === "ca" ? "Supprimer" : "Remove"}</button></article>`;
+  const body = url.pathname.endsWith("/cart") ? nikeQty[market] ? line
+    : `<p>${market === "ca" ? "Il n’y a aucun article dans ton panier." : "There are no items in your bag."}</p>`
+    : `<h1>Fixture Trainer</h1><button data-act="add">${market === "ca" ? "Ajouter au panier" : "Add to cart"}</button>`;
+  return route.fulfill({ contentType: "text/html; charset=utf-8", body: page("", link + `<main>${body}</main><script>
+    document.addEventListener('click', async event => {
+      const action = event.target.dataset.act;
+      if (!action) return;
+      await fetch(${JSON.stringify(locale + "/fixture-update?action=")} + action);
+      if (action === 'remove') location.reload();
+    });</script>`) });
+}
+
 function respond(route) {
   const url = new URL(route.request().url());
+  if (url.hostname === "www.nike.com") return nikeFixture(route, url);
+  if (url.hostname === "ca.ridge.com") {
+    if (url.pathname === "/cart.js") {
+      const items = ridgeQuantity ? [{ key: "wallet:blue", product_title: "Ridge Test Wallet", quantity: ridgeQuantity,
+        final_price: 11500, url: "/products/test-wallet" }] : [];
+      return route.fulfill({ json: { currency: "CAD", item_count: ridgeQuantity, items } });
+    }
+    if (url.pathname === "/cart/change.js") {
+      return new Promise(resolve => setTimeout(resolve, 900)).then(() => {
+        ridgeQuantity = 0;
+        return route.fulfill({ json: { item_count: 0, items: [] } });
+      });
+    }
+    return route.fulfill({ contentType: "text/html", body: page(
+      '<meta name="shopify-checkout-api-token" content="fixture"><meta property="og:site_name" content="Ridge CA">',
+      '<main><h1>Ridge CA</h1><a href="/collections/shop-ridge-wallets">Shop wallets</a></main>' +
+      '<cart-drawer role="dialog" aria-label="Shopping cart"><button id="remove-wallet">Remove wallet</button></cart-drawer>' +
+      '<script>document.querySelector("#remove-wallet").onclick = async () => {' +
+      'await fetch("/cart/change.js", {method:"POST"}); document.querySelector("cart-drawer").hidden = true; };</script>') });
+  }
+  if (url.hostname === "www.walmart.ca") return route.fulfill({ contentType: "text/html",
+    body: page("", '<header><button aria-label="Cart contains 0 items">Cart (0 items)</button></header>' +
+      '<main><header><h1><strong>Cart</strong><span>(1 item)</span></h1></header><article data-cart-item-id="fixture-sku"><a href="/en/ip/fixture">Canadian mug</a>' +
+      '<span>$12.95</span><input type="number" aria-label="Quantity" value="1"><img src="/mug.jpg" width="50" height="50">' +
+      '<button id="remove-mug">Remove mug</button></article>' +
+      // A free-delivery meter states its value and stays on screen, so it is not a loading indicator.
+      '<div role="progressbar" aria-label="Free delivery" aria-valuenow="40" aria-valuemin="0" aria-valuemax="100">$22 to free delivery</div>' +
+      '<div><img src="/reco.jpg" width="50" height="50"><a href="/en/ip/recommendation">Recommended mug</a><span>$4.99</span></div></main>' +
+      '<script>document.querySelector("#remove-mug").onclick = () => setTimeout(() => {' +
+      'const main = document.querySelector("main"); main.setAttribute("aria-busy", "true");' +
+      'document.querySelector("h1 span").textContent = "(0 items)";' +
+      'const line = document.querySelector("[data-cart-item-id]");' +
+      'line.outerHTML = "<section><h2>Sign in to see your saved items.</h2><button>Sign in</button>" +' +
+      '"<h2>Time to start shopping!</h2></section>";' +
+      'setTimeout(() => main.removeAttribute("aria-busy"), 1800); }, 250);</script>') });
+  if (url.hostname === "www.target.com") return route.fulfill({ contentType: "text/html",
+    body: page("", '<main><div class="cart-title"><h1>Shopping cart</h1> (1 item)</div>' +
+      '<article data-cart-item-id="target-sku"><a href="/p/target-fixture">Target test item</a>' +
+      '<span>$18.95</span><input type="number" aria-label="Quantity" value="1"></article></main>') });
+  if (url.hostname === "www.docs.example") return route.fulfill({ contentType: "text/html", body: page("", "<h1>Help centre</h1>") });
   const shop = Object.keys(shops).find(key => shops[key].host === url.hostname);
   if (!shop) return route.fulfill({ contentType: "image/svg+xml", body: svg });
   if (url.pathname === "/fixture-update") {
@@ -97,11 +165,9 @@ try {
   await cp(process.env.CARTFOLIO_EXTENSION_DIR || "extension-dist/demo", loaded, { recursive: true });
   const manifestPath = resolve(loaded, "manifest.json");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
-  assert(manifest.optional_host_permissions.includes("https://*/*"), "the manifest lets shoppers add any site");
-  assert(manifest.permissions.includes("activeTab"));
-  // Grant the fixture shops up front: a headless test cannot answer Chrome's permission prompt.
-  manifest.host_permissions.push(...Object.values(shops).flatMap(shop => webPermissionPatterns(shop.store)));
-  await writeFile(manifestPath, JSON.stringify(manifest));
+  assert(manifest.host_permissions.includes("https://*/*"), "the packaged extension can show invitations without a toolbar click");
+  assert(manifest.host_permissions.includes("https://www.walmart.ca/*"));
+  assert(manifest.host_permissions.includes("https://www.target.com.au/*"));
   browser = await chromium.launchPersistentContext("", { channel: "chromium", headless: true,
     args: ["--disable-extensions-except=" + loaded, "--load-extension=" + loaded] });
   await browser.route("https://**/*", respond);
@@ -134,12 +200,106 @@ try {
   // Popular stores are listed before they are ever visited.
   await popup.reload();
   await popup.locator("#popular-wrap summary").click();
-  await popup.getByRole("switch", { name: "AJIO", checked: false }).waitFor();
-  await popup.getByRole("switch", { name: "Walmart", checked: false }).waitFor();
+  await popup.getByRole("switch", { name: "AJIO", checked: true }).waitFor();
+  await popup.getByRole("switch", { name: "Amazon", exact: true, checked: true }).waitFor();
+  for (const brand of ["walmart", "target"]) {
+    await popup.locator(`summary:has(#${brand}-status)`).click();
+    const label = brand === "walmart" ? "Walmart" : "Target";
+    await popup.getByRole("switch", { name: label, exact: true, checked: true }).waitFor();
+    assert.equal(await popup.locator("#" + brand + "-regions").getByRole("switch").count(), 0);
+    for (const entry of retailerRegions(brand)) {
+      assert.equal((await cart(catalogStoreId(entry)))?.enabled, true);
+      assert.equal(await popup.getByRole("link", { name: "Open " + entry.name + " cart", exact: true }).getAttribute("href"), entry.cart);
+    }
+  }
+  const linkedCart = browser.waitForEvent("page");
+  await popup.getByRole("link", { name: "Open Walmart Canada cart", exact: true }).click();
+  const walmart = await linkedCart;
+  await walmart.waitForURL("https://www.walmart.ca/en/cart");
+  assert.deepEqual(await until(async () => {
+    const line = (await cart("web:walmart.ca"))?.items[0];
+    return line && [line.name, line.priceCurrency, line.pricePaise];
+  }, "default Walmart Canada cart sync"), ["Canadian mug", "CAD", 1295]);
+  assert.equal(await walmart.locator("#cartfolio-store-prompt").count(), 0);
+  await web.getByRole("navigation", { name: "Retailers" }).getByRole("button", { name: /Walmart Canada/ }).waitFor();
+  await walmart.bringToFront();
+  await walmart.getByRole("button", { name: "Remove mug" }).click();
+  await walmart.locator("main[aria-busy=true]").waitFor();
+  assert.equal((await cart("web:walmart.ca")).items[0]?.name, "Canadian mug", "The loading cart has yet to confirm a removal");
+  await web.bringToFront();
+  await until(async () => {
+    const state = await cart("web:walmart.ca");
+    return state?.baseline && !state.attention && state.items.length === 0;
+  }, "Walmart Cart (0 items) clears the dashboard after loading", 8000);
+  await web.getByRole("navigation", { name: "Retailers" }).getByRole("button", { name: /Walmart Canada/ }).waitFor({ state: "hidden" });
+  // One switch updates all Walmart regions, and the setting survives a popup reload.
+  await popup.getByRole("switch", { name: "Walmart", exact: true, checked: true }).click();
+  await popup.getByRole("switch", { name: "Walmart", exact: true, checked: false }).waitFor();
+  for (const entry of retailerRegions("walmart")) assert.equal((await cart(catalogStoreId(entry)))?.enabled, false);
+  for (const entry of retailerRegions("target")) assert.equal((await cart(catalogStoreId(entry)))?.enabled, true);
+  await popup.reload();
+  await popup.getByRole("switch", { name: "Walmart", exact: true, checked: false }).click();
+  await popup.getByRole("switch", { name: "Walmart", exact: true, checked: true }).waitFor();
+  for (const entry of retailerRegions("walmart")) assert.equal((await cart(catalogStoreId(entry)))?.enabled, true);
+
+  // A cart kept open in an older tab can receive a store update without any click in that document.
+  const target = await browser.newPage();
+  await target.bringToFront();
+  await target.goto("https://www.target.com/cart");
+  const original = await until(async () => {
+    const data = await cart("web:target.com");
+    return data?.items.length === 1 && data.syncedAt;
+  }, "first Target snapshot");
+  const newerTarget = await browser.newPage();
+  await newerTarget.bringToFront();
+  await newerTarget.goto("https://www.target.com/cart");
+  await until(async () => (await cart("web:target.com"))?.syncedAt > original, "newer Target snapshot");
+  await target.bringToFront();
+  await target.evaluate(() => {
+    document.querySelector("[data-cart-item-id]").remove();
+    // The count is loose text beside the heading.
+    document.querySelector(".cart-title").lastChild.textContent = " (0 items)";
+  });
+  await until(async () => (await cart("web:target.com"))?.items.length === 0, "new cart evidence from the older Target tab");
+  await newerTarget.close();
+  await target.close();
+
+  const docs = await browser.newPage();
+  await docs.goto("https://www.docs.example/");
+  await docs.bringToFront();
+  await docs.waitForTimeout(700);
+  assert.equal(await docs.locator("#cartfolio-store-prompt").count(), 0);
+  await docs.close();
+
+  async function choosePrompt(tab, accept) {
+    const prompt = tab.locator("#cartfolio-store-prompt");
+    await prompt.waitFor();
+    const box = await prompt.boundingBox();
+    assert(box);
+    await tab.mouse.click(box.x + box.width - (accept ? 78 : 188), box.y + box.height - 34);
+    await prompt.waitFor({ state: "detached" });
+  }
+
+  // A Ridge homepage with a Shopify drawer and no cart link must offer tracking without opening the toolbar.
+  const ridge = await browser.newPage();
+  await ridge.goto("https://ca.ridge.com/");
+  await ridge.bringToFront();
+  assert.equal(await cart("web:ridge.com"), undefined);
+  await choosePrompt(ridge, true);
+  await until(async () => (await cart("web:ridge.com"))?.items[0]?.name === "Ridge Test Wallet", "Ridge drawer cart import");
+  await ridge.getByRole("button", { name: "Remove wallet" }).click();
+  await web.bringToFront();
+  await until(async () => (await cart("web:ridge.com"))?.items.length === 0, "Ridge drawer removal while switching tabs");
 
   // Shopify: the existing cart is read from /cart.js, an add re-reads it, and the dashboard follows.
   const kettle = await browser.newPage();
   await kettle.goto("https://" + shops.shopify.host + "/products/steel-kettle");
+  await kettle.bringToFront();
+  await choosePrompt(kettle, false);
+  assert.equal(await cart(shops.shopify.store), undefined);
+  await kettle.reload();
+  await kettle.waitForTimeout(700);
+  assert.equal(await kettle.locator("#cartfolio-store-prompt").count(), 0);
   await consent(shops.shopify.store, "Kettle Shop | Home");
   await kettle.bringToFront();
   const first = await until(async () => (await cart(shops.shopify.store))?.items[0], "Shopify import");
@@ -163,17 +323,10 @@ try {
   // Unknown shop: "Track this store" on its page, the cart-page heuristic, then a background re-read after an add.
   const plain = await browser.newPage();
   await plain.goto("https://" + shops.plain.host + "/p/blue-mug");
-  const tracker = await browser.newPage();
-  await tracker.addInitScript(host => {
-    const query = chrome.tabs.query.bind(chrome.tabs);
-    chrome.tabs.query = async info => info?.active && info.currentWindow ? query({ url: "https://" + host + "/*" }) : query(info);
-  }, shops.plain.host);
-  await tracker.goto(popupUrl);
-  await tracker.getByRole("button", { name: "Track this store" }).waitFor();
-  assert.equal(await tracker.locator("#track-name").textContent(), "Plain Store");
-  await tracker.getByRole("button", { name: "Track this store" }).click();
-  await tracker.locator("#track").waitFor({ state: "hidden" });
-  await tracker.close();
+  await plain.bringToFront();
+  assert.equal(await cart(shops.plain.store), undefined);
+  await choosePrompt(plain, true);
+  await until(async () => (await cart(shops.plain.store))?.enabled, "on-page consent");
   await plain.goto("https://" + shops.plain.host + "/basket");
   await plain.bringToFront();
   const lines = await until(async () => {
@@ -196,6 +349,30 @@ try {
   await plain.locator("[data-act=clear]").click();
   await plain.getByText("Your basket is empty.").waitFor();
   await until(async () => (await cart(shops.plain.store)).items.length === 0, "empty basket");
+
+  // Canada and the US share a host and SKU but keep their cart, price, and history separate.
+  const canada = await browser.newPage();
+  const usa = await browser.newPage();
+  await canada.goto("https://www.nike.com/ca/fr/t/fixture-trainer");
+  await usa.goto("https://www.nike.com/t/fixture-trainer");
+  await consent("web:nike.com", "Nike US");
+  await consent("web:nike.com~ca", "Nike Canada");
+  const usd = await until(async () => (await cart("web:nike.com"))?.items[0], "Nike US import");
+  assert.deepEqual([usd.quantity, usd.pricePaise, usd.priceCurrency], [1, 9995, "USD"]);
+  // Discover the French cart link from the storefront instead of opening the unlocalized cart.
+  await canada.bringToFront();
+  await canada.getByRole("button", { name: "Ajouter au panier" }).click();
+  await web.bringToFront();
+  const cad = await until(async () => {
+    const item = (await cart("web:nike.com~ca"))?.items[0];
+    return item?.quantity === 3 && item;
+  }, "French Canadian cart add via its own localized link");
+  assert.deepEqual([cad.key, cad.pricePaise, cad.priceCurrency], [usd.key, 12995, "CAD"]);
+  await canada.goto("https://www.nike.com/ca/fr/cart");
+  await canada.bringToFront();
+  await canada.getByRole("button", { name: "Supprimer" }).click();
+  await until(async () => (await cart("web:nike.com~ca")).items.length === 0, "Canadian removal");
+  assert.equal((await cart("web:nike.com")).items[0].quantity, 1);
 
   // The dashboard lists web stores with items by name with a monogram; emptied carts drop out.
   await web.bringToFront();

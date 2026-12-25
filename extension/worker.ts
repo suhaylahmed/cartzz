@@ -1,19 +1,25 @@
 import {
-  cartStore, type CartStore, cartUrl, isAmazonStore, isAthleticStore, isMarketplaceStore, isWebStore, type AthleticStore, type MarketplaceStore, type Item, itemSchema as item, observationSchema, productImageUrl, productUrl, storeIds, type Observation,
+  cartContents, cartStore, type CartStore, cartUrl, isAmazonStore, isAthleticStore, isMarketplaceStore, isWebStore, type Item, itemSchema as item, observationSchema, productImageUrl, productUrl, storeIds, type Observation,
   type StoreId
 } from "../lib/cart";
-import { catalogEntry, recipeSchema, type Recipe, type WebStoreId } from "../lib/web-stores";
+import { catalogEntry, catalogStoreId, cleanStoreName, defaultWebStores, recipeSchema, regionalRetailers, retailerRegions, webDomain,
+  type Recipe, type RegionalRetailer, type WebStoreId } from "../lib/web-stores";
 import { bundledRecipe } from "./recipes";
 import {
-  apiUrl, cartReaderStore, demo, frameCartPatterns, isReaderStore, origin, patterns, readerStores, type ReaderStore, storeFor
+  apiUrl, cartReaderStore, demo, discoveryOrigin, frameCartPatterns, isReaderStore, origin, patterns, readerStores, type ReaderStore,
+  storeFor, webCartPage, webStore
 } from "./config";
 
 declare const __LOCAL_PILOT__: boolean;
 type StoreState = { store: CartStore; available: boolean; enabled: boolean; revision: number; baseline?: boolean; attention?: boolean };
+type DeviceState = { carts: StoreState[]; defaultsPending?: boolean; webAvailable?: boolean };
 type Pairing = { id: string; code: string; token: string; expiresAt: string };
 type Saved = {
   token?: string; pairing?: Pairing; stores: StoreState[]; pause: CartStore[];
   queue: Observation[]; sequence: number; checkedAt: number; notice?: string;
+  webAvailable?: boolean;
+  discoveryOff?: boolean;
+  discoveryDismissed?: Record<string, number>;
   /** The cart page last read for each web store, used to read its cart in a background tab. */
   cartPages?: Record<string, string>;
   /** Recipes fetched from the server for web stores, with when they were fetched. */
@@ -38,9 +44,9 @@ let registration: Promise<unknown> = Promise.resolve();
  */
 type RefreshRequest = {
   windowId: number; previousUnits: number | null; key: string | null; retries: number; minimumUnits?: number; confirmed?: boolean;
-  existingBag?: true;
+  existingBag?: true; cartLink?: string;
 };
-type CartReader = { tabId: number; request: RefreshRequest; expires: number };
+type CartReader = { tabId: number; request: RefreshRequest; expires: number; target?: string; startedAt?: number };
 type ReaderState = {
   request?: RefreshRequest; timer?: ReturnType<typeof setTimeout>; due?: number; opening?: boolean;
 };
@@ -53,6 +59,7 @@ const readers = new Proxy({} as Record<ReaderStore, ReaderState>, {
   }
 });
 const openScans = new Map<number, { store: ReaderStore; expires: number }>();
+const recentCartTabs = new Map<number, { id: number; store: ReaderStore; expires: number }>();
 // A click alone can precede the retailer's own update, so its cart read waits briefly. Once the
 // retailer confirms the change, its cart is read at once.
 const clickDelay = 1600;
@@ -68,9 +75,20 @@ function openCartStore(url: string | undefined, includeDrawer = false) {
     ? store : undefined;
 }
 
+async function rescanCartTab(tabId: number, store: ReaderStore) {
+  const rescan = () => chrome.tabs.sendMessage(tabId, { type: "rescan", store }, { frameId: 0 })
+    .catch(() => undefined);
+  // Another content script can receive the message without answering it.
+  // Only a reply from the cart reader confirms that the reader is attached.
+  if ((await rescan())?.ok === true) return;
+  await chrome.scripting.executeScript({ target: { tabId }, files: ["content.js"] }).catch(() => {});
+  await rescan();
+}
+
 async function scanOpenCart(tab: chrome.tabs.Tab, store: ReaderStore) {
   if (demo || tab.id === undefined || tab.incognito || tab.discarded) return;
   const id = tab.id;
+  if (tab.active) recentCartTabs.set(tab.windowId, { id, store, expires: Date.now() + intentWindow });
   const current = openScans.get(id);
   if (current && current.store === store && current.expires > Date.now()) return;
   const saved = await read();
@@ -82,11 +100,7 @@ async function scanOpenCart(tab: chrome.tabs.Tab, store: ReaderStore) {
     if (openScans.get(id) !== scan || Date.now() >= scan.expires) return;
     const tab = await chrome.tabs.get(id).catch(() => null);
     if (!tab || openCartStore(tab.url, true) !== store) return;
-    const message = { type: "rescan", store };
-    await chrome.tabs.sendMessage(id, message, { frameId: 0 }).catch(async () => {
-      await chrome.scripting.executeScript({ target: { tabId: id }, files: ["content.js"] }).catch(() => {});
-      await chrome.tabs.sendMessage(id, message, { frameId: 0 }).catch(() => {});
-    });
+    await rescanCartTab(id, store);
   };
   for (const delay of [800, 2300, 5300]) setTimeout(() => void sample().catch(() => {}), delay);
   setTimeout(() => { if (openScans.get(id) === scan) openScans.delete(id); }, 8500);
@@ -120,6 +134,15 @@ async function cartReader(store: ReaderStore): Promise<CartReader | undefined> {
   return (await chrome.storage.session.get(key))[key] as CartReader | undefined;
 }
 
+function matchesReader(store: ReaderStore, url: string | undefined, reader: CartReader) {
+  if (!url) return false;
+  if (cartReaderStore(url) === store) return true;
+  if (!reader.target || storeFor(url) !== store) return false;
+  const page = new URL(url);
+  const target = new URL(reader.target);
+  return page.origin === target.origin && page.pathname === target.pathname;
+}
+
 async function closeReader(store: ReaderStore, tabId: number, total?: number, retry = true) {
   partialReads.delete(tabId);
   const reader = await cartReader(store);
@@ -129,7 +152,7 @@ async function closeReader(store: ReaderStore, tabId: number, total?: number, re
   const waitingForAccess = tab?.url && storeFor(tab.url) === store &&
     ((store === "temu" && new URL(tab.url).pathname === "/bgn_verification.html") ||
      (store === "meesho" && new URL(tab.url).pathname === "/auth"));
-  if (tab && !tab.active && (!tab.url || tab.url === "about:blank" || cartReaderStore(tab.url) === store || waitingForAccess)) {
+  if (tab && !tab.active && (!tab.url || tab.url === "about:blank" || matchesReader(store, tab.url, reader) || waitingForAccess)) {
     await chrome.tabs.remove(tabId).catch(() => {});
   }
   const { request } = reader;
@@ -140,6 +163,17 @@ async function closeReader(store: ReaderStore, tabId: number, total?: number, re
       : request.minimumUnits === undefined || total < request.minimumUnits))) {
     state.request = { ...request, retries: request.retries - 1 };
   }
+  if (retry && total === undefined && !state.request && !request.retries && reader.startedAt) {
+    const capturedAt = new Date().toISOString();
+    const queued = await write(saved => {
+      const config = saved.stores.find(entry => entry.store === store && entry.enabled && entry.available);
+      if (!saved.token || !config || saved.pause.includes(store) || saved.queue.length >= 25) return false;
+      saved.queue.push({ kind: "attention", id: crypto.randomUUID(), store, sequence: ++saved.sequence,
+        revision: config.revision, documentStartedAt: reader.startedAt!, capturedAt });
+      return true;
+    });
+    if (queued) void sync(false);
+  }
   if (state.request) scheduleCartRefresh(store, retryDelay(store, state.request));
 }
 
@@ -148,15 +182,7 @@ async function scanCartReader(store: ReaderStore, tabId: number) {
   if (reader?.tabId !== tabId || reader.expires <= Date.now() || !await canRun(store)) return;
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   if (!tab) return;
-  if (tab.url && cartReaderStore(tab.url) === store) {
-    const rescan = () => chrome.tabs.sendMessage(tabId, { type: "rescan", store }, { frameId: 0 });
-    // The registered content script normally answers. A hidden tab may finish navigating after
-    // registered injection would run, so inject it only when nothing is listening yet.
-    await rescan().catch(async () => {
-      await chrome.scripting.executeScript({ target: { tabId }, files: ["content.js"] }).catch(() => {});
-      await rescan().catch(() => {});
-    });
-  }
+  if (matchesReader(store, tab.url, reader)) await rescanCartTab(tabId, store);
   setTimeout(() => void scanCartReader(store, tabId).catch(() => {}), readerPing);
 }
 
@@ -195,15 +221,20 @@ async function openCartReader(store: ReaderStore) {
       if (state.request === request) state.request = undefined;
       return;
     }
-    const target = await readerCartUrl(store);
+    const target = request.cartLink ?? await readerCartUrl(store);
     if (!target) { if (state.request === request) state.request = undefined; return; }
     const tab = await chrome.tabs.create({ url: "about:blank", active: false, windowId: request.windowId });
     if (state.request === request) state.request = undefined;
     if (tab.id === undefined) return;
     const id = tab.id;
-    // A signed-in Flipkart cart with many items can take longer to load and render in a hidden tab.
-    const lifetime = store === "flipkart" || store === "culture-circle" || isAthleticStore(store) || isMarketplaceStore(store) || isWebStore(store) ? 20000 : 12000;
-    await chrome.storage.session.set({ [store + "Reader"]: { tabId: id, request, expires: Date.now() + lifetime } satisfies CartReader });
+    const slowReader = store === "flipkart" || store === "culture-circle" || isAthleticStore(store) ||
+      isMarketplaceStore(store) || isWebStore(store);
+    // A hidden tab can fail to render a cart at all. Retry promptly and give the final
+    // attempt the full timeout for large carts that genuinely take longer to render.
+    let lifetime = slowReader ? 20000 : 12000;
+    if (slowReader && request.retries > 0) lifetime = store === "flipkart" ? 4500 : 5500;
+    const startedAt = Date.now();
+    await chrome.storage.session.set({ [store + "Reader"]: { tabId: id, request, target, startedAt, expires: startedAt + lifetime } satisfies CartReader });
     setTimeout(() => void closeReader(store, id).catch(() => {}), lifetime);
     // The reader is recorded before the cart loads, so its first read already counts.
     await chrome.tabs.update(id, { url: target }).catch(() => closeReader(store, id));
@@ -219,11 +250,14 @@ async function readerCartUrl(store: ReaderStore) {
   if (!isWebStore(store)) return cartUrl(store);
   const { cartPages } = await read();
   const seen = cartPages?.[store];
-  if (seen) return seen;
+  if (seen && storeFor(seen) === store && (!catalogEntry(store)?.cart.includes("#") || webCartPage(store, new URL(seen)))) return seen;
   const recipe = await webRecipe(store);
-  const domain = store.slice(4);
-  if (recipe?.cartUrl) return "https://" + (catalogEntry(store)?.hosts[0] ?? "www." + domain) + recipe.cartUrl;
+  const domain = webDomain(store);
   const catalog = catalogEntry(store);
+  if (recipe?.cartUrl) {
+    const target = new URL(recipe.cartUrl, "https://" + (catalog?.hosts[0] ?? "www." + domain));
+    if (storeFor(target.href) === store) return target.origin + target.pathname;
+  }
   return catalog && !catalog.needsLocation ? catalog.cart : null;
 }
 
@@ -245,7 +279,7 @@ async function webRecipe(store: WebStoreId, refresh = false): Promise<Recipe | n
   } catch { return cached?.recipe ?? null; }
 }
 
-async function importExistingBag(store: AthleticStore | MarketplaceStore | WebStoreId | "culture-circle") {
+async function importExistingBag(store: CartStore, delay = confirmedDelay) {
   if (demo) return;
   if (await recoverOpenCarts(store)) return;
   const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true, windowType: "normal" });
@@ -258,10 +292,30 @@ async function importExistingBag(store: AthleticStore | MarketplaceStore | WebSt
   const state = readers[store];
   if (reader || state.request || state.opening) return;
   state.request = { windowId: tab.windowId, previousUnits: null, key: null, retries: 1, existingBag: true };
-  scheduleCartRefresh(store, confirmedDelay);
+  scheduleCartRefresh(store, delay);
 }
 
-async function requestCartRefresh({ previousUnits, key, minimumUnits, confirmed, preview, noReader }: Record<string, unknown>,
+async function syncPreviouslyReadCarts() {
+  if (demo) return;
+  const state = await read();
+  const stores = state.stores.filter(entry => entry.enabled && entry.available && !state.pause.includes(entry.store) &&
+    (entry.attention || entry.baseline));
+  await Promise.all(stores.map(async ({ store }, index) => {
+    if (await canRun(store)) await importExistingBag(store, confirmedDelay + index * 1300);
+  }));
+}
+
+function observedCartLink(store: WebStoreId, value: unknown) {
+  if (typeof value !== "string" || value.length > 1000 || storeFor(value) !== store) return undefined;
+  const candidate = new URL(value);
+  if (!webCartPage(store, candidate) || /(?:^|\/)(?:add|update|edit|delete|remove|clear|empty)(?:\/|$)/i.test(candidate.pathname)) return undefined;
+  // A configured hash cart has already matched webCartPage. Other fragments are unnecessary.
+  const cart = catalogEntry(store)?.cart;
+  const hash = cart && new URL(cart).hash ? candidate.hash : "";
+  return candidate.origin + candidate.pathname + hash;
+}
+
+async function requestCartRefresh({ previousUnits, key, minimumUnits, confirmed, preview, noReader, cartLink }: Record<string, unknown>,
   sender: chrome.runtime.MessageSender) {
   if (demo || !sender.url || cartReaderStore(sender.url) || !sender.tab || sender.frameId !== 0) return { ok: false };
   const store = storeFor(sender.url);
@@ -287,6 +341,7 @@ async function requestCartRefresh({ previousUnits, key, minimumUnits, confirmed,
     retries: store === "myntra" ? 1 : 2,
     minimumUnits: minimum ?? pending?.minimumUnits,
     confirmed: acknowledged || pending?.confirmed,
+    cartLink: (isWebStore(store) ? observedCartLink(store, cartLink) : undefined) ?? pending?.cartLink,
   };
   if (sender.tab.id !== undefined) rememberPreview(store, sender.tab.id, preview);
   if (acknowledged) announceAdd(store, sender.tab.id);
@@ -365,6 +420,8 @@ const runAt = (store: CartStore) => isWebStore(store) ? "document_idle" : "docum
 // Flipkart's cart renders only after an animation frame, and a background tab gets none. Without this
 // page-world shim, the hidden tab that re-reads the cart after an add never shows any items.
 const frameScriptId = "cartfolio-flipkart-frames";
+const discoveryScriptId = "cartfolio-store-discovery";
+const discoveryAccess = () => !demo && chrome.permissions.contains({ origins: [discoveryOrigin] });
 async function canRun(store: CartStore) {
   return demo || chrome.permissions.contains({ origins: patterns(store) });
 }
@@ -374,13 +431,18 @@ function syncScripts(rebind = false) {
     const state = await read();
     const desired: CartStore[] = [];
     if (state.token && Date.now() - state.checkedAt < 86400000) {
-      for (const config of state.stores) {
-        if (config.enabled && config.available && !state.pause.includes(config.store) && await canRun(config.store)) {
-          desired.push(config.store);
-        }
-      }
+      const enabled = state.stores.filter(config => config.enabled && config.available && !state.pause.includes(config.store));
+      const grants = await Promise.all(enabled.map(config => canRun(config.store)));
+      for (const [index, config] of enabled.entries()) if (grants[index]) desired.push(config.store);
     }
     const existing = await chrome.scripting.getRegisteredContentScripts();
+    const hadDiscovery = existing.some(script => script.id === discoveryScriptId);
+    const wantDiscovery = !!state.token && !!state.webAvailable && !state.discoveryOff && await discoveryAccess();
+    if (hadDiscovery && !wantDiscovery) await chrome.scripting.unregisterContentScripts({ ids: [discoveryScriptId] });
+    if (wantDiscovery && !hadDiscovery) {
+      await chrome.scripting.registerContentScripts([{ id: discoveryScriptId, matches: [discoveryOrigin],
+        js: ["store-discovery.js"], runAt: "document_idle", allFrames: false, persistAcrossSessions: true }]);
+    }
     const ids = new Set(desired.map(scriptId));
     const remove = existing.filter(script => {
       const store = scriptStore(script.id);
@@ -398,7 +460,7 @@ function syncScripts(rebind = false) {
       })));
     }
     const frames = existing.find(script => script.id === frameScriptId);
-    const frameMatches = demo ? [] : desired.flatMap(frameCartPatterns);
+    const frameMatches = demo ? [] : [...new Set(desired.flatMap(frameCartPatterns))];
     const wantFrames = frameMatches.length > 0;
     const framesCurrent = !!frames && frames.world === "MAIN" && frames.runAt === "document_start" &&
       frames.matches?.length === frameMatches.length && frameMatches.every(match => frames.matches?.includes(match));
@@ -409,18 +471,25 @@ function syncScripts(rebind = false) {
         persistAcrossSessions: true
       }]);
     }
-    if (remove.length || add.length || (rebind && desired.length)) {
+    if (remove.length || add.length || (rebind && desired.length) || hadDiscovery !== wantDiscovery || (wantDiscovery && rebind)) {
       const tabs = await chrome.tabs.query({});
-      const bind = rebind ? desired : add;
-      await Promise.all(tabs.map(async ({ id, url }) => {
+      const bind = new Set(rebind ? desired : add);
+      await Promise.all(tabs.map(async ({ id, url, active, incognito, discarded }) => {
+        if (id === undefined || incognito || discarded) return;
+        if (hadDiscovery && !wantDiscovery) {
+          await chrome.tabs.sendMessage(id, { type: "store-discovery-stop" }, { frameId: 0 }).catch(() => {});
+        }
         const store = url && storeFor(url);
-        if (id === undefined || !store) return;
+        if (!store) return;
         if (remove.includes(scriptId(store))) {
           await chrome.tabs.sendMessage(id, { type: "suspend", store }, { frameId: 0 }).catch(() => {});
         }
-        if (bind.includes(store)) {
+        if (bind.has(store)) {
           await chrome.scripting.executeScript({ target: { tabId: id }, files: ["content.js"] }).catch(() => {});
           await chrome.tabs.sendMessage(id, { type: "resume", store }, { frameId: 0 }).catch(() => {});
+        }
+        if (active && wantDiscovery && (!hadDiscovery || rebind) && isWebStore(store) && !defaultWebStores.includes(store)) {
+          await chrome.scripting.executeScript({ target: { tabId: id }, files: ["store-discovery.js"] }).catch(() => {});
         }
       }));
     }
@@ -433,6 +502,8 @@ async function revoke(token: string) {
   await write(state => {
     if (state.token !== token) return;
     delete state.token;
+    delete state.webAvailable;
+    delete state.discoveryDismissed;
     state.stores = []; state.queue = []; state.pause = []; state.sequence = 0; state.checkedAt = 0;
     state.notice = "Chrome was disconnected. Pair again to resume.";
   });
@@ -480,11 +551,17 @@ async function runSync(requestedFull: boolean) {
   let refreshState = false;
   try {
     if (full) {
-      const { carts } = await api<{ carts: StoreState[] }>("state", token);
+      let settings = await api<DeviceState>("state", token);
+      if (settings.defaultsPending) {
+        settings = await api<DeviceState>("defaults", token, {});
+        changed = true;
+      }
+      const { carts, webAvailable } = settings;
       await write(state => {
         if (state.token !== token && state.pairing?.token !== token) return;
-        if (state.pairing?.token === token) { delete state.pairing; state.sequence = 0; }
+        if (state.pairing?.token === token) { delete state.pairing; delete state.discoveryDismissed; state.sequence = 0; }
         state.token = token;
+        state.webAvailable = webAvailable;
         state.checkedAt = Date.now();
         state.stores = carts;
         state.queue = state.queue.filter(entry =>
@@ -511,13 +588,21 @@ async function runSync(requestedFull: boolean) {
       if (await canRun(observation.store) && !saved.pause.includes(observation.store)) {
         try {
           const result = await api<{ status: string }>("observe", token, observation);
-          if (result.status === "applied" || result.status === "attention") changed = true;
+          if (result.status === "applied" || result.status === "attention") notifyDashboards();
           // The server rejects a write for a paused store or an older consent revision.
           if (result.status === "paused") refreshState = true;
           await write(state => {
-            if (result.status === "stale" || result.status === "attention") {
+            if (state.token !== token) return;
+            const current = state.stores.find(entry => entry.store === observation.store && entry.revision === observation.revision);
+            if (current && result.status === "applied" && observation.kind === "snapshot") {
+              current.baseline = true;
+              current.attention = false;
+            } else if (current && result.status === "attention") current.attention = true;
+            if (result.status === "attention") {
               state.notice = "Open or reload the store’s cart to confirm its items.";
-            } else if (result.status === "applied" && state.notice === offlineNotice) delete state.notice;
+            } else if (result.status === "applied" && (observation.kind === "snapshot" || state.notice === offlineNotice)) {
+              delete state.notice;
+            }
           });
         } catch (error) {
           if (!(error instanceof ApiError) || ![400, 413].includes(error.status)) throw error;
@@ -576,7 +661,9 @@ function notifyDashboards() {
 function recordIntent(sender: chrome.runtime.MessageSender) {
   const store = sender.url && storeFor(sender.url);
   const tabId = sender.tab?.id;
-  if (!store || sender.frameId !== 0 || tabId === undefined || !sender.tab?.active) return { ok: false };
+  // The content script sends this for a trusted cart interaction. The tab can lose focus before the message arrives.
+  if (!store || sender.frameId !== 0 || tabId === undefined || sender.tab?.incognito ||
+      (sender.documentLifecycle && sender.documentLifecycle !== "active")) return { ok: false };
   const now = Date.now();
   for (const [id, intent] of intents) if (intent.expires <= now) intents.delete(id);
   intents.set(tabId, { store, expires: now + intentWindow });
@@ -612,7 +699,58 @@ async function consent(store: CartStore, enabled: boolean, name?: string) {
   });
   await syncScripts();
   notifyDashboards();
-  if (store === "culture-circle" || isAthleticStore(store) || isMarketplaceStore(store) || isWebStore(store)) void importExistingBag(store).catch(() => {});
+  void importExistingBag(store).catch(() => {});
+}
+
+async function retailerConsent(retailer: RegionalRetailer, enabled: boolean) {
+  await synchronization?.catch(() => {});
+  const { token, stores } = await read();
+  if (!token) throw new Error("Pair Chrome first.");
+  const regionIds = new Set<CartStore>(retailerRegions(retailer).map(catalogStoreId));
+  const available = stores.filter(entry => entry.available && regionIds.has(entry.store));
+  if (enabled && !(await Promise.all(available.map(entry => canRun(entry.store)))).every(Boolean)) {
+    throw new Error("Allow Chrome site access to turn on this retailer.");
+  }
+  const result = await api<DeviceState>("retailer-consent", token, { retailer, enabled });
+  await write(state => {
+    if (state.token !== token) return;
+    const updated = new Map(result.carts.filter(entry => regionIds.has(entry.store)).map(entry => [entry.store, entry]));
+    state.stores = [...state.stores.filter(entry => !regionIds.has(entry.store)), ...updated.values()];
+    state.pause = state.pause.filter(store => !regionIds.has(store));
+    state.queue = state.queue.filter(entry => !regionIds.has(entry.store) ||
+      (enabled && updated.get(entry.store)?.revision === entry.revision));
+  });
+  await syncScripts();
+  if (enabled) void recoverOpenCarts(undefined, true).catch(() => {});
+  notifyDashboards();
+}
+
+async function trackDiscoveredStore(message: Record<string, unknown>, sender: chrome.runtime.MessageSender) {
+  const store = sender.url && webStore(sender.url);
+  if (!store || defaultWebStores.includes(store) || sender.frameId !== 0 || !sender.tab?.active ||
+      sender.tab.incognito || !await discoveryAccess()) return { ok: false };
+  const eligible = (state: Saved) => !!state.token && !!state.webAvailable && !state.discoveryOff && !state.pause.includes(store) &&
+    !state.stores.some(entry => entry.store === store) && (state.discoveryDismissed?.[store] ?? 0) <= Date.now();
+  if (message.type === "store-discovery-check") {
+    if (!eligible(await read())) return { ok: false };
+    const domain = webDomain(store);
+    return { ok: true, store, domain, name: catalogEntry(store)?.name ?? cleanStoreName(message.name, domain) };
+  }
+  if (message.store !== store) return { ok: false };
+  if (message.type === "store-discovery-dismiss") {
+    return write(state => {
+      if (!eligible(state)) return { ok: false };
+      const now = Date.now();
+      const recent = Object.entries(state.discoveryDismissed ?? {}).filter(([, expiry]) => expiry > now).slice(-199);
+      state.discoveryDismissed = { ...Object.fromEntries(recent), [store]: now + 30 * 86400000 };
+      return { ok: true };
+    });
+  }
+  if (!eligible(await read())) return { ok: false };
+  if (message.type === "store-discovery-accept") {
+    await consent(store, true, typeof message.name === "string" ? message.name : undefined);
+  }
+  return { ok: true };
 }
 
 function randomHex(count: number) {
@@ -633,9 +771,6 @@ async function newPairing() {
     delete state.notice;
   });
 }
-
-const cartContents = (items: { key: string; quantity: number }[]) =>
-  JSON.stringify(items.map(item => [item.key, item.quantity]).sort());
 
 /** The contents of the last cart accepted from any tab, kept for this browser session. */
 async function lastStoreCart(store: CartStore) {
@@ -664,9 +799,9 @@ async function receiveReading(message: Record<string, unknown>, sender: chrome.r
   const tabId = sender.tab?.id;
   if (!store || sender.frameId !== 0 || tabId === undefined) return { ok: false };
   const tab = await chrome.tabs.get(tabId).catch(() => null);
-  const readerStore = !demo && sender.url ? cartReaderStore(sender.url) : undefined;
+  const readerStore = !demo ? store : undefined;
   const reader = readerStore ? await cartReader(readerStore) : undefined;
-  const owned = reader?.tabId === tabId && reader.expires > Date.now();
+  const owned = reader?.tabId === tabId && reader.expires > Date.now() && matchesReader(store, sender.url, reader);
   const openScan = openScans.get(tabId);
   const sampled = openScan?.store === store && openScan.expires > Date.now()
     && openCartStore(sender.url, true) === store && openCartStore(tab?.url, true) === store;
@@ -724,7 +859,7 @@ async function receiveReading(message: Record<string, unknown>, sender: chrome.r
         return false;
       }
     }
-    if ((owned || (sampled && !tab.active)) && (store === "culture-circle" || isMarketplaceStore(store) || isWebStore(store))
+    if ((owned || (sampled && !tab.active && !intended)) && (store === "culture-circle" || isMarketplaceStore(store) || isWebStore(store))
         && observation.data.kind === "snapshot" && !observation.data.items.length
         && !partialSettled(tabId, "[]")) return false;
     if (owned && readerStore && !isAmazonStore(readerStore) && !reader.request.existingBag && observation.data.kind === "snapshot") {
@@ -738,7 +873,7 @@ async function receiveReading(message: Record<string, unknown>, sender: chrome.r
       const count = readerStore === "nykaa" ? items.length : items.reduce((units, item) => units + item.quantity, 0);
       const short = reader.request.minimumUnits !== undefined && count < reader.request.minimumUnits;
       const changed = lastCart !== undefined && cartContents(items) !== lastCart;
-      const unchanged = compareContents && retrying && (lastCart !== undefined ? !changed :
+      const unchanged = retrying && (compareContents || readerStore === "flipkart") && (lastCart !== undefined ? !changed :
         reader.request.previousUnits !== null && count <= reader.request.previousUnits);
       const belowBadge = short && !(readerStore === "flipkart" && changed) && retrying;
       if (short && !belowBadge) settledShort = true;
@@ -759,22 +894,22 @@ async function receiveReading(message: Record<string, unknown>, sender: chrome.r
   });
   if (ok) {
     void sync(false);
-    if (sampled && ok.kind === "snapshot" && openScans.get(tabId) === openScan) openScans.delete(tabId);
     if ((store === "flipkart" || compareContents) && ok.kind === "snapshot") {
       await chrome.storage.session.set({ [store + "Cart"]: cartContents(ok.items) }).catch(() => {});
     }
     // Remember where a web store's cart lives so later adds can re-read it in a background tab.
-    if (isWebStore(store) && ok.kind === "snapshot" && sender.url && cartReaderStore(sender.url) === store) {
-      const page = new URL(sender.url);
-      const cartPage = page.origin + page.pathname;
-      await write(state => {
+    if (isWebStore(store) && ok.kind === "snapshot" && sender.url && (owned || cartReaderStore(sender.url) === store)) {
+      const cartPage = observedCartLink(store, sender.url);
+      if (cartPage) await write(state => {
         if (state.cartPages?.[store] !== cartPage) state.cartPages = { ...state.cartPages, [store]: cartPage };
       });
     }
     if (owned && readerStore && ok.kind === "snapshot") {
-      // A changed cart that stays below the badge is final: more reads cannot reach the badge's count.
+      // Flipkart already retries unchanged snapshots above. Once its cart changes, a spare read can
+      // run after the next click and compete with that click's reader.
+      const retry = !compareContents && !settledShort && (readerStore !== "flipkart" || lastCart === undefined);
       await closeReader(readerStore, tabId, ok.items.reduce((total, item) => total + item.quantity, 0),
-        !compareContents && !settledShort);
+        retry);
     }
   }
   if (retryReader && readerStore && (readerStore === "myntra" || isAmazonStore(readerStore) || !rejected || partialSettled(tabId, rejected))) {
@@ -831,9 +966,24 @@ async function popup(message: Record<string, unknown>) {
     await syncScripts(true);
     void recoverOpenCarts().catch(() => {});
   }
+  if (message.type === "sync-carts") {
+    await sync();
+    await syncScripts(true);
+    await recoverOpenCarts(undefined, true);
+    await syncPreviouslyReadCarts();
+  }
   if (message.type === "pair") await newPairing();
   if (message.type === "consent") {
     await consent(cartStore.parse(message.store), message.enabled === true, typeof message.name === "string" ? message.name : undefined);
+  }
+  if (message.type === "retailer-consent") {
+    const retailer = regionalRetailers.find(brand => brand === message.retailer);
+    if (!retailer || typeof message.enabled !== "boolean") throw new Error("Select a retailer and tracking setting.");
+    await retailerConsent(retailer, message.enabled);
+  }
+  if (message.type === "discovery-setting") {
+    await write(state => { state.discoveryOff = message.enabled !== true; });
+    await syncScripts(true);
   }
   if (message.type === "openPairing") {
     const { pairing } = await read();
@@ -841,7 +991,8 @@ async function popup(message: Record<string, unknown>) {
   }
   const state = await read();
   return {
-    paired: !!state.token, stores: await Promise.all(state.stores.map(async item => ({
+    paired: !!state.token, discoveryEnabled: !state.discoveryOff && await discoveryAccess(), webAvailable: !!state.webAvailable,
+    stores: await Promise.all(state.stores.map(async item => ({
       ...item, enabled: item.enabled && !state.pause.includes(item.store) && await canRun(item.store)
     }))),
     queued: state.queue.length, notice: state.notice, pairing: state.pairing ? { code: state.pairing.code } : null
@@ -851,8 +1002,13 @@ async function popup(message: Record<string, unknown>) {
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (sender.id !== chrome.runtime.id || !message || typeof message !== "object") return;
   const fromPopup = sender.url === chrome.runtime.getURL("popup.html");
-  const readerStore = sender.frameId === 0 ? openCartStore(sender.url, true) : undefined;
+  const readerStore = sender.frameId === 0 && sender.url ? storeFor(sender.url) : undefined;
   const response = message.type === "reading" ? receiveReading(message, sender)
+    : ["store-discovery-check", "store-discovery-accept", "store-discovery-dismiss"].includes(message.type)
+      ? trackDiscoveredStore(message, sender)
+    : message.type === "capture-ready" && isWebStore(readerStore) ? read().then(async state => ({
+      ok: !!state.token && !state.pause.includes(readerStore) && state.stores.some(entry => entry.store === readerStore && entry.enabled && entry.available) && await canRun(readerStore)
+    }))
     : message.type === "cart-refresh" ? requestCartRefresh(message, sender)
     : message.type === "cart-intent" ? Promise.resolve(recordIntent(sender))
     : message.type === "web-recipe" ? recipeFor(sender, message.refresh === true)
@@ -861,7 +1017,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     : message.type === "cart-reader" && readerStore
       ? cartReader(readerStore).then(reader => {
         const openScan = sender.tab?.id === undefined ? undefined : openScans.get(sender.tab.id);
-        return { expires: Math.max(reader?.tabId === sender.tab?.id ? reader?.expires ?? 0 : 0,
+        return { expires: Math.max(reader && reader.tabId === sender.tab?.id && matchesReader(readerStore, sender.url, reader) ? reader.expires : 0,
           openScan?.store === readerStore ? openScan.expires : 0) };
       })
       : fromPopup ? popup(message) : null;
@@ -869,12 +1025,8 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   void response.then(reply, error => reply({ error: error instanceof Error ? error.message : "Cartfolio is unavailable." }));
   return true;
 });
-chrome.permissions.onRemoved.addListener(() => {
-  void (async () => {
-    const { stores } = await read();
-    for (const store of new Set<CartStore>([...storeIds, ...stores.map(entry => entry.store)])) if (!await canRun(store)) await pause(store);
-  })();
-});
+chrome.permissions.onAdded.addListener(() => void syncScripts().catch(() => {}));
+chrome.permissions.onRemoved.addListener(() => void syncScripts().catch(() => {}));
 async function boot() {
   if (!await chrome.alarms.get("cartfolio-sync")) await chrome.alarms.create("cartfolio-sync", { periodInMinutes: 1 });
   await syncScripts(true);
@@ -883,12 +1035,28 @@ async function boot() {
 }
 
 chrome.tabs.onActivated.addListener(({ tabId }) => {
-  void chrome.tabs.get(tabId).then(tab => {
+  void chrome.tabs.get(tabId).then(async tab => {
     const store = openCartStore(tab.url, true);
-    if (store) return scanOpenCart(tab, store);
+    if (store) { await scanOpenCart(tab, store); return; }
+    // When the shopper jumps back to Cartfolio, finish sampling the cart they were just looking at.
+    if (!tab.url || new URL(tab.url).origin !== origin) return;
+    const recent = recentCartTabs.get(tab.windowId);
+    recentCartTabs.delete(tab.windowId);
+    if (!recent || recent.expires < Date.now()) return;
+    const previous = await chrome.tabs.get(recent.id).catch(() => null);
+    if (previous && openCartStore(previous.url, true) === recent.store) await scanOpenCart(previous, recent.store);
   }).catch(() => {});
 });
+chrome.windows.onRemoved.addListener(windowId => { recentCartTabs.delete(windowId); });
 chrome.tabs.onUpdated.addListener((_id, change, tab) => {
+  if (change.url && tab.id !== undefined && isWebStore(storeFor(change.url))) {
+    const store = storeFor(change.url);
+    void read().then(state => {
+      if (state.stores.some(entry => entry.store === store && entry.enabled && entry.available) && store && !state.pause.includes(store)) {
+        return chrome.scripting.executeScript({ target: { tabId: tab.id! }, files: ["content.js"] });
+      }
+    }).catch(() => {});
+  }
   if (change.status !== "complete") return;
   const store = openCartStore(tab.url);
   if (store) void scanOpenCart(tab, store).catch(() => {});

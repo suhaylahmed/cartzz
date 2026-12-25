@@ -65,10 +65,8 @@ try {
   const manifestPath = resolve(loaded, "manifest.json");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
   const patterns = [retailer + "/*", "https://culture-circle.com/*"];
-  assert(patterns.every(pattern => manifest.optional_host_permissions.includes(pattern)));
+  assert(patterns.every(pattern => manifest.host_permissions.includes(pattern)));
   // Only this disposable browser profile gets access to the simulated storefront.
-  manifest.host_permissions.push(...patterns);
-  manifest.optional_host_permissions = manifest.optional_host_permissions.filter(pattern => !patterns.includes(pattern));
   await writeFile(manifestPath, JSON.stringify(manifest));
   browser = await chromium.launchPersistentContext("", {
     channel: "chromium", headless: true,
@@ -101,6 +99,7 @@ try {
   const shop = await browser.newPage();
   await shop.goto(retailer + productPath);
   await popup.bringToFront();
+  await popup.getByRole("switch", { name: "Culture Circle", checked: true }).click();
   await popup.getByRole("switch", { name: "Culture Circle", checked: false }).click();
   await popup.getByRole("switch", { name: "Culture Circle", checked: true }).waitFor();
   const cart = async () => {
@@ -132,6 +131,7 @@ try {
     await route.fulfill({ contentType: "application/x-ndjson", body: '{"type":"done","checked":0,"found":0}\n' });
   });
   await compare.click();
+  await web.getByRole("button", { name: "Same product", exact: true }).click();
   await web.getByRole("dialog", { name: title }).waitFor();
   await until(() => compared, "No comparison request");
   assert.equal(compared.store, "culture-circle");

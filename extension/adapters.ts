@@ -1,6 +1,7 @@
 import { genericAdapter } from "./generic";
 import { parseMoney } from "./generic/dom";
 import { type AmazonStore, priceCurrency, storeCurrency, type AthleticStore, type CartStore, isWebStore, isAmazonStore, isAthleticStore, isMarketplaceStore, type MarketplaceStore, type Item, myntraBagKey, productImageUrl, productUrl, type Reading, type StoreId } from "../lib/cart";
+import { catalogEntry, toMinor, type WebStoreId } from "../lib/web-stores";
 import { parseDelivery } from "../lib/delivery";
 import { cartReaderStore, storeFor } from "./config";
 
@@ -64,8 +65,11 @@ export type Adapter = {
   openCart?(): boolean;
   /** The adapter fetches the full cart itself (a platform cart API), so no background tab is needed. */
   selfReads?(): boolean;
-  /** Readings are fetched now rather than read from this document, so they are never stale. */
-  liveReading?(): boolean;
+  cartPage?(): boolean;
+  cartLink?(): string | null;
+  dispose?(): void;
+  /** Start time of the fetch, used to order snapshots across tabs. */
+  readingStartedAt?(): number | undefined;
   /** Called when the adapter has a new reading without a page change. */
   subscribe?(listener: () => void): void;
 };
@@ -111,7 +115,7 @@ function safeItem(key: string | null, name: string | null, qty: number | null,
   return { key, name: name.slice(0, 220).trim(), variant: variant?.slice(0, 120) ?? null, quantity: qty, pricePaise, url, delivery: parseDelivery(estimate), imageUrl };
 }
 
-function imageUrlFrom(image: HTMLImageElement, store: StoreId) {
+function imageUrlFrom(image: HTMLImageElement, store: CartStore) {
   const candidates = [
     image.currentSrc, image.getAttribute("data-old-hires"), image.getAttribute("data-a-hires"), image.getAttribute("data-src"),
     image.getAttribute("data-image-lazy"), image.getAttribute("data-original"), image.src,
@@ -133,7 +137,7 @@ function imageUrlFrom(image: HTMLImageElement, store: StoreId) {
   return null;
 }
 
-function imageFrom(row: Element, store: StoreId, selector = "a img, img[itemprop=image], img[data-src], img") {
+function imageFrom(row: Element, store: CartStore, selector = "a img, img[itemprop=image], img[data-src], img") {
   for (const image of row.querySelectorAll<HTMLImageElement>(selector)) {
     const url = imageUrlFrom(image, store);
     if (url) return url;
@@ -155,7 +159,9 @@ function shippingEstimate(row: Element, css: string) {
 
 const amazonCart = "[data-component-type='s-search-result'][data-asin], .s-result-item[data-asin]";
 const amazonDrawer = "#nav-flyout-ewc, #ewc-content";
-const amazonQtyLabel = "[aria-label*='Quantity is' i]";
+const amazonQtyLabel = "[aria-label*='Quantity is' i], [aria-label*='quantité' i], [aria-label*='anzahl' i], [aria-label*='cantidad' i], [aria-label*='quantità' i], [aria-label*='数量']";
+const amazonEmpty = /^(?:Your (?:Amazon )?Cart is empty|Votre panier Amazon est vide|Votre panier est vide|Ihr Amazon-Einkaufswagen ist leer|Tu carrito de Amazon está vacío|Il tuo carrello Amazon è vuoto|Seu carrinho da Amazon está vazio|ショッピングカートに商品が入っていません)[.!。]?$/i;
+const amazonAdd = /^(?:add to (?:your )?cart\b|ajouter au panier|in den einkaufswagen|(?:agregar|añadir) al carrito|aggiungi al carrello|adicionar ao carrinho|カートに入れる|أضف إلى العربة)/i;
 const amazonTitle = "h2, [data-cy='title-recipe'] h2";
 const amazonDelivery = "[data-cy='delivery-recipe'], [data-testid='delivery-estimate'], #mir-layout-DELIVERY_BLOCK-slot-PRIMARY_DELIVERY_MESSAGE_LARGE, #deliveryBlockMessage";
 const amazonPrice = ".a-price:not([data-a-strike=true]) .a-offscreen, .sc-product-price, .ewc-unit-price";
@@ -178,7 +184,7 @@ function amazonName(node: Element | null) {
 function amazonUnits(line: Element) {
   for (const node of line.querySelectorAll(amazonQtyLabel)) {
     if (!visible(node)) continue;
-    const count = quantity(node.getAttribute("aria-label")?.match(/\bQuantity is\s+(\d+)\b/i)?.[1] ?? null);
+    const count = quantity(node.getAttribute("aria-label")?.match(/(?:quantity is|quantité|anzahl|cantidad|quantità|数量)\s*(?:est|ist|es|:|：)?\s*(\d+)\s*$/i)?.[1] ?? null);
     if (count) return count;
   }
   return quantity(value(select(line, selectors.amazon.qty))) ?? quantity(line.getAttribute("data-quantity"));
@@ -208,7 +214,7 @@ function amazonEta(container: Element) {
   return candidates.size === 1 ? candidates.values().next().value ?? null : null;
 }
 
-function amazonDrawerLine(asin: string, store: AmazonStore) {
+function amazonDrawerLine(asin: string, store: AmazonStore | WebStoreId) {
   const drawer = select(document, amazonDrawer);
   if (!drawer) return null;
   for (const candidate of drawer.querySelectorAll<HTMLAnchorElement>("a[href*='/gp/product/'], a[href*='/dp/']")) {
@@ -219,7 +225,7 @@ function amazonDrawerLine(asin: string, store: AmazonStore) {
   return null;
 }
 
-function amazonLinkedImage(row: Element, asin: string | null, store: AmazonStore) {
+function amazonLinkedImage(row: Element, asin: string | null, store: AmazonStore | WebStoreId) {
   if (!asin) return null;
   const container = row.closest(activeAmazonRow) ?? row.parentElement;
   for (const link of container?.querySelectorAll<HTMLAnchorElement>("a[href]") ?? []) {
@@ -263,12 +269,12 @@ function amazonRegionalRow(row: Element, currency: Item["priceCurrency"] & strin
   try {
     const amount = row.getAttribute("data-displayprice");
     const code = JSON.parse(row.getAttribute("data-subtotal") ?? "null")?.subtotal?.code;
-    if (code === currency && amount && /^\d+(?:\.\d{1,2})?$/.test(amount)) return Math.round(Number(amount) * 100);
+    if (code === currency && amount && /^\d+(?:\.\d{1,3})?$/.test(amount)) return toMinor(Number(amount), currency);
   } catch { /* The cart can render before its price metadata is ready. */ }
   return regionalPrice(value(select(row, amazonPrice)), currency);
 }
 
-function amazonAdapter(store: AmazonStore): Adapter {
+function amazonAdapter(store: AmazonStore | WebStoreId): Adapter {
   const config = selectors.amazon;
   const us = store === "amazon-us";
   const regional = store !== "amazon" && !us;
@@ -321,7 +327,7 @@ function amazonAdapter(store: AmazonStore): Adapter {
       if (config.cartPath.test(location.pathname)) {
         return !!control.closest(config.lines) && /^(?:increase quantity|decrease quantity|delete|remove|save for later)/i.test(label);
       }
-      if (control.id !== "add-to-cart-button" && !/^add to (?:your )?cart\b/i.test(label.trim())) return false;
+      if (control.id !== "add-to-cart-button" && !amazonAdd.test(label.trim())) return false;
       const card = control.closest(amazonCart);
       const detail = !card && productUrl(location.href, store);
       const asin = amazonAsin(card?.getAttribute("data-asin") ?? (detail ? detail.slice(-10) : null));
@@ -366,7 +372,7 @@ function amazonAdapter(store: AmazonStore): Adapter {
           && !node.closest(".sc-list-item-removed, [data-removed='true'], #sc-saved-cart"));
         if (!rows.length) {
           const empty = select(document, config.empty) || [...document.querySelectorAll("h1, h2, h3")].find(node =>
-            visible(node) && /^Your (?:Amazon )?Cart is empty[.!]?$/i.test(value(node) ?? ""));
+            visible(node) && amazonEmpty.test(value(node) ?? ""));
           return empty ? { kind: "snapshot", items: [] } : { kind: "attention" };
         }
         const items: Item[] = [];
@@ -419,7 +425,7 @@ function amazonAdapter(store: AmazonStore): Adapter {
           if (ids.size) return ids.size === 1 && ids.has(asin);
           return intent.card ? intent.card.contains(node) : productUrl(location.href, store)?.slice(-10) === asin;
         });
-        if (confirmed) {
+        if (confirmed && isAmazonStore(store)) {
           const item = safeItem(asin, intent.name, 1, null, intent.price, canonical(asin), intent.eta, intent.image);
           if (item) {
             acknowledged = { key: asin, reading: { kind: "amazon-presence", item: currency(item) }, units: before, total, changes: intent.clicks };
@@ -1239,6 +1245,11 @@ function athleticAdapter(store: AthleticStore): Adapter {
       if (!onCart()) return null;
       const root = store === "puma" ? select(document, "[data-test-id='cart-section']")
         : store === "reebok" ? select(document, reebokCartSection + ", " + reebokEmptySection) : document;
+      // ABFRL uses a shared bag. A page-level empty bag applies to Reebok too, while a bag
+      // containing another brand's rows provides no evidence about the shopper's Reebok items.
+      if (store === "reebok" && ![...document.querySelectorAll(reebokCartRow)].some(visible) &&
+          [...document.querySelectorAll("h1, h2, h3, [role=heading]")].filter(visible)
+            .some(heading => emptyAthleticBag.test(value(heading) ?? ""))) return { kind: "snapshot", items: [] };
       if (!root) return { kind: "attention" };
       if (store === "nike" && ![...root.querySelectorAll("h2")].filter(visible).some(node => /^Bag$/i.test(value(node) ?? ""))) {
         const empty = [...root.querySelectorAll("main h1, main h2, main p")].filter(visible)
@@ -1389,26 +1400,28 @@ function completeMarketplaceCart(items: (Item | null)[], expected?: number): Rea
   return { kind: "snapshot", items: lines };
 }
 
-function ebayCart(): Reading {
+function ebayCart(store: "ebay" | WebStoreId = "ebay"): Reading {
   const root = select(document, "#mainContent");
   if (!root || select(root, '[aria-busy="true"], [role="progressbar"]')) return { kind: "attention" };
   const rows = [...root.querySelectorAll(".line-item-ctr .listsummary-container")].filter(visible);
   const active = rows.filter(row => row.querySelector('[aria-label^="Save for later -" i], .grid-item-quantity'));
-  if (!active.length && visibleLabel(root, /^you don.t have any items in your cart\.?$/i)) return { kind: "snapshot", items: [] };
+  if (!active.length && visibleLabel(root, /^(?:you don.t have any items in your cart|votre panier est vide|vous n.avez aucun objet dans votre panier)\.?$/i)) return { kind: "snapshot", items: [] };
   const badge = document.querySelector('a[aria-label^="Your shopping cart contains"]');
   const count = badge?.getAttribute("aria-label")?.match(/contains\s+(\d+)\s+items?/i)?.[1];
   return completeMarketplaceCart(active.map(row => {
     const link = select(row, 'h3 a[href*="/itm/"], a[href*="/itm/"]');
-    const anchor = link instanceof HTMLAnchorElement ? productUrl(link.href, "ebay") : null;
+    const anchor = link instanceof HTMLAnchorElement ? productUrl(link.href, store) : null;
     const url = anchor && new URL(anchor);
     const token = url && (url.pathname.split("/").at(-1) + (url.searchParams.has("var") ? ":" + url.searchParams.get("var") : ""));
     const option = value(select(row, ".item-variation, .variation-details, [data-testid='item-variation']"));
     const variant = [option, value(select(row, ".item-condition, [data-testid='item-condition']"))].filter(Boolean).join(" · ") || null;
-    const units = quantity(value(select(row, 'input[aria-label="Quantity" i]')));
-    const total = usdPrice(value(select(row, ".grid-item-price .item-price")));
+    const units = quantity(value(select(row, 'input[aria-label="Quantity" i], input[aria-label="Quantité" i], .grid-item-quantity input')));
+    const shown = value(select(row, ".grid-item-price .item-price"));
+    const money = store === "ebay" ? null : parseMoney(shown ?? "", storeCurrency(store));
+    const total = store === "ebay" ? usdPrice(shown) : money?.minor ?? null;
     const item = safeItem(token || null, value(link), units, variant, total === null || !units ? null : Math.round(total / units),
-      anchor, null, imageFrom(row, "ebay", "img"));
-    return item && { ...item, priceCurrency: "USD" };
+      anchor, null, imageFrom(row, store, "img"));
+    return item && { ...item, priceCurrency: money?.currency ?? storeCurrency(store) };
   }), count === undefined ? undefined : Number(count));
 }
 
@@ -1455,7 +1468,7 @@ function shopsyCart(removed: boolean): Reading {
   }));
 }
 
-function desertcartAdapter(): Adapter {
+function desertcartAdapter(store: "desertcart" | WebStoreId = "desertcart"): Adapter {
   const cartButton = 'a[aria-label="Cart" i]';
   const drawer = () => select(document, '[data-open="true"][class*="CartHolder_cartDrawer"] :is([data-sentry-component="CartContainer"], [class*="CartContainer_cartContainer"])');
   const lines = '[data-sentry-component="CartItemSection"], [class*="CartItemSection_container"]';
@@ -1479,13 +1492,14 @@ function desertcartAdapter(): Adapter {
       return completeMarketplaceCart(rows.map(row => {
         const heading = select(row, '[class*="CartProductDetailsContainer_title"]');
         const anchor = heading?.closest<HTMLAnchorElement>("a[href]");
-        const url = productUrl(anchor?.href ?? null, "desertcart");
+        const url = productUrl(anchor?.href ?? null, store);
         const id = url && /\/products\/(\d+)-/.exec(url)?.[1];
         const details = select(row, '[class*="CartProductDetailsContainer_details"]');
         const variant = details?.innerText.split(/\r?\n/).map(tidy).find(label => /^(?:colou?r|size|style|pack)\s*:/i.test(label ?? "")) ?? null;
         const units = quantity(value(select(row, '[class*="SelectDropdown_selectedContainer"]')));
-        const amount = price(value(select(row, '[class*="CartProductPriceAndActionsContainer_price__"]')));
-        return safeItem(id || null, value(heading), units, variant, amount, url, null, imageFrom(row, "desertcart", "img"));
+        const amount = parseMoney(value(select(row, '[class*="CartProductPriceAndActionsContainer_price__"]')) ?? "", storeCurrency(store));
+        const item = safeItem(id || null, value(heading), units, variant, amount?.minor ?? null, url, null, imageFrom(row, store, "img"));
+        return item && { ...item, ...(amount ? { priceCurrency: amount.currency } : {}) };
       }), count);
     }
   };
@@ -1617,7 +1631,16 @@ function marketplaceAdapter(store: Exclude<MarketplaceStore, AmazonStore | "dese
 }
 
 export function retailerAdapter(store: CartStore): Adapter {
-  if (isWebStore(store)) return genericAdapter(store);
+  if (isWebStore(store)) {
+    const logo = catalogEntry(store)?.logo;
+    if (logo === "amazon") return amazonAdapter(store);
+    if (logo === "desertcart") return desertcartAdapter(store);
+    const generic = genericAdapter(store);
+    return logo === "ebay" ? { ...generic, read() {
+      const dedicated = cartReaderStore(location.href) === store ? ebayCart(store) : null;
+      return dedicated?.kind === "snapshot" ? dedicated : generic.read();
+    } } : generic;
+  }
   if (store === "culture-circle") return cultureCircleAdapter();
   if (store === "desertcart") return desertcartAdapter();
   if (isAthleticStore(store)) return athleticAdapter(store);

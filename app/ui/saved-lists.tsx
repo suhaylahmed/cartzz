@@ -3,14 +3,15 @@
 import { useState } from "react";
 import { ArrowUpRight, Bookmark, MapPin, ShoppingBag, Trash2, X } from "lucide-react";
 import { retailerName } from "@/lib/cart";
-import { isCatalogUrl } from "@/lib/comparison";
+import { conditionLabel, isCatalogUrl } from "@/lib/comparison";
 import { deliveryLabel } from "@/lib/delivery";
 import { AnimatedMoney, AnimatedNumber } from "@/components/ui/number-flow";
 import type { SavedItem, SavedList } from "@/lib/saved";
 import { RetailerLogo } from "./brand";
 
 const savedDay = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", timeZone: "Asia/Kolkata" });
-const modeLabel = { exact: "Exact match", similar: "Other variant", used: "Second-hand" } as const;
+
+const modeLabel = { exact: "Exact match", similar: "Similar", used: "Second-hand" } as const;
 
 function SavedImage({ src }: { src: string | null }) {
   const [failed, setFailed] = useState(false);
@@ -28,7 +29,7 @@ function SavedCard({ entry, busy, onRemove }: { entry: SavedItem; busy: boolean;
     <div className="product-copy">
       <span className="lc-badges">
         <span className={"lc-badge " + (entry.mode === "used" ? entry.condition : entry.mode === "similar" ? "fastest" : "cart")}>
-          {entry.mode === "used" ? (entry.condition === "used" ? "Used" : "Refurbished") : modeLabel[entry.mode]}</span>
+          {entry.mode === "used" ? conditionLabel[entry.condition] : modeLabel[entry.mode]}</span>
       </span>
       <h3><a href={productUrl} target="_blank" rel="noreferrer" title={entry.title}>{entry.title}</a></h3>
       <p className="variant"><RetailerLogo url={entry.url} />{entry.store}</p>
@@ -79,7 +80,7 @@ export function SavedListView({ list, busy, onRemove, onDelete }: {
       {list.items.map(entry => <SavedCard key={entry.id} entry={entry} busy={busy} onRemove={() => onRemove(entry.id)} />)}
     </ul> : <div className="empty-state cart-empty">
       <Bookmark size={32} strokeWidth={1.5} /><h2>This list is empty</h2>
-      <p>Open <strong>Find better deals</strong> on a cart item and use <strong>Save</strong> on any result.</p>
+      <p>Choose <strong>Find better deals</strong> on a cart item, then <strong>Save</strong> a result to add it to this list.</p>
     </div>}
   </>;
 }

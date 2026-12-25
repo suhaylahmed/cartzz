@@ -18,11 +18,12 @@ const catalog = {
   "amazon-uk": ["/dp/B00P43PCI8", "Logitech M185 Mouse UK", 1499, "https://m.media-amazon.com/images/I/mouse-uk.jpg"],
   "amazon-de": ["/dp/B00P43PCI8", "Logitech M185 Maus", 1299, "https://m.media-amazon.com/images/I/mouse-de.jpg"],
   "amazon-ae": ["/dp/B00P43PCI8", "Logitech M185 Mouse UAE", 4900, "https://m.media-amazon.com/images/I/mouse-ae.jpg"],
+  "amazon-ca": ["/dp/B00P43PCI8", "Logitech M185 Mouse Canada", 2299, "https://m.media-amazon.com/images/I/mouse-ca.jpg"],
   temu: ["/goods.html?goods_id=601104442916131&sku_id=17614786539567", "Men’s Multi-Pocket Cargo Pants", 1691, "https://img.kwcdn.com/product/fancy/fixture.jpg"],
 };
 const fixtureStores = ["amazon", ...marketplaceStoreIds];
-// Amazon regional carts start empty: the one Amazon switch imports every region, and they are filled one by one later.
-const qty = Object.fromEntries(fixtureStores.map(store => [store, /^amazon-(?:uk|de|ae)$/.test(store) ? 0 : 1]));
+// Amazon regional carts start empty and are filled one by one later.
+const qty = Object.fromEntries(fixtureStores.map(store => [store, /^amazon-(?:uk|de|ae|ca)$/.test(store) ? 0 : 1]));
 const priceText = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const rubles = value => Math.round(value / 100) + " ₽";
 const inr = value => "₹" + Math.round(value / 100);
@@ -117,9 +118,7 @@ try {
   const manifestPath = resolve(loaded, "manifest.json");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
   const patterns = fixtureStores.flatMap(storePermissionPatterns);
-  assert(patterns.every(pattern => manifest.optional_host_permissions.includes(pattern)));
-  manifest.host_permissions.push(...patterns);
-  manifest.optional_host_permissions = manifest.optional_host_permissions.filter(pattern => !patterns.includes(pattern));
+  assert(patterns.every(pattern => manifest.host_permissions.includes(pattern)));
   await writeFile(manifestPath, JSON.stringify(manifest));
   browser = await chromium.launchPersistentContext("", {
     channel: "chromium", headless: true,
@@ -173,16 +172,19 @@ try {
       '{"type":"done","checked":1,"found":1}\n' });
   });
 
-  // Amazon's regional stores share the one Amazon switch, so they are checked after it is on.
-  const amazonRegions = ["amazon-uk", "amazon-de", "amazon-ae"];
+  // Amazon's regional stores share one switch and are tested individually below.
+  const amazonRegions = ["amazon-uk", "amazon-de", "amazon-ae", "amazon-ca"];
   for (const store of marketplaceStoreIds.filter(id => !amazonRegions.includes(id))) {
     const [productPath, title, unit, image] = catalog[store];
     const name = retailerName(store);
     const priorTab = ["meesho", "temu", "amazon-us"].includes(store) ? await browser.newPage() : null;
     if (priorTab) await priorTab.goto(cartUrl(store));
     await popup.bringToFront();
-    await popup.getByRole("switch", { name, checked: false, exact: true }).click();
     await popup.getByRole("switch", { name, checked: true, exact: true }).waitFor();
+    if (!priorTab) {
+      await shop.bringToFront();
+      await shop.goto(cartUrl(store));
+    }
     const initial = await until(async () => (await cart(store)).items[0], name + " import");
     assert.equal(initial.quantity, 1);
     assert.equal(initial.pricePaise, unit);
@@ -228,6 +230,7 @@ try {
 
     await nav.getByRole("button", { name, exact: true }).click();
     await web.getByRole("button", { name: "Find better deals for " + title, exact: true }).click();
+    await web.getByRole("button", { name: "Same product", exact: true }).click();
     await until(() => compared?.store === store && compared.itemKey === added.key, name + " comparison input");
     const currency = storeCurrency(store);
     const shown = currency === "INR" ? /₹701/ : new RegExp(currency + "\\s+701");

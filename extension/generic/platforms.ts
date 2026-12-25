@@ -25,7 +25,10 @@ function wooBase(doc: Document) {
 }
 
 export function platformEndpoint(platform: Platform, doc: Document = document): string {
-  if (platform === "shopify") return new URL("/cart.js", location.href).href;
+  if (platform === "shopify") {
+    const locale = location.pathname.match(/^\/([a-z]{2}(?:-[a-z]{2})?)(?:\/|$)/i)?.[1];
+    return new URL((locale ? "/" + locale : "") + "/cart.js", location.href).href;
+  }
   if (platform === "woocommerce") return new URL("wc/store/v1/cart", wooBase(doc)).href;
   if (platform === "magento") return new URL("/customer/section/load/?sections=cart&force_new_section_timestamp=true", location.href).href;
   return new URL("/api/storefront/carts?include=lineItems.physicalItems.options,lineItems.digitalItems.options", location.href).href;
@@ -48,6 +51,10 @@ export async function fetchPlatformCart(platform: Platform, fallback: PriceCurre
 }
 
 type Json = Record<string, unknown>;
+function complete(items: (Item | null)[]): Item[] | null {
+  const present = items.filter((item): item is Item => item !== null);
+  return present.length === items.length && new Set(present.map(item => item.key)).size === items.length ? present : null;
+}
 const record = (value: unknown): Json | null => value && typeof value === "object" && !Array.isArray(value) ? value as Json : null;
 const list = (value: unknown): unknown[] => Array.isArray(value) ? value : [];
 const text = (value: unknown) => typeof value === "string" ? tidy(value) : typeof value === "number" ? String(value) : null;
@@ -80,7 +87,7 @@ export function mapPlatformCart(platform: Platform, json: unknown, origin: strin
     const cart = record(json);
     if (!cart || !Array.isArray(cart.items)) return null;
     const currency = currencyOf(cart.currency) ?? fallback;
-    return cart.items.map(entry => {
+    return complete(cart.items.map(entry => {
       const item = record(entry) ?? {};
       // Shopify's Ajax cart states amounts in hundredths of the cart currency.
       const cents = number(item.final_price) ?? number(item.price);
@@ -89,13 +96,13 @@ export function mapPlatformCart(platform: Platform, json: unknown, origin: strin
       return line(item.key ?? item.variant_id ?? item.id, item.product_title ?? item.title,
         variant && variant !== "Default Title" ? variant : null, item.quantity,
         cents === null ? null : toMinor(cents / 100, currency), currency, absolute(item.url, origin), absolute(image, origin));
-    }).filter((item): item is Item => item !== null);
+    }));
   }
   if (platform === "woocommerce") {
     const cart = record(json);
     if (!cart || !Array.isArray(cart.items)) return null;
     const totals = record(cart.totals);
-    return cart.items.map(entry => {
+    return complete(cart.items.map(entry => {
       const item = record(entry) ?? {};
       const prices = record(item.prices) ?? {};
       const currency = currencyOf(prices.currency_code) ?? currencyOf(totals?.currency_code) ?? fallback;
@@ -109,12 +116,12 @@ export function mapPlatformCart(platform: Platform, json: unknown, origin: strin
       return line(item.key ?? item.id, decodeEntities(text(item.name)), variant || null, item.quantity,
         unit === null ? null : toMinor(unit / 10 ** digits, currency), currency, absolute(item.permalink, origin),
         absolute(image?.thumbnail ?? image?.src, origin));
-    }).filter((item): item is Item => item !== null);
+    }));
   }
   if (platform === "magento") {
     const cart = record(record(json)?.cart);
     if (!cart || !Array.isArray(cart.items)) return null;
-    return cart.items.map(entry => {
+    return complete(cart.items.map(entry => {
       const item = record(entry) ?? {};
       const value = item.product_price_value;
       const price = number(value) ?? number(record(value)?.incl_tax) ?? number(record(value)?.excl_tax);
@@ -125,15 +132,16 @@ export function mapPlatformCart(platform: Platform, json: unknown, origin: strin
       return line(item.item_id ?? item.product_id, item.product_name, variant || null, item.qty,
         price === null ? null : toMinor(price, fallback), fallback, absolute(item.product_url, origin),
         absolute(record(item.product_image)?.src, origin));
-    }).filter((item): item is Item => item !== null);
+    }));
   }
   const carts = list(json);
   if (!Array.isArray(json)) return null;
   const cart = record(carts[0]);
-  if (!cart) return [];
+  if (!cart) return carts.length ? null : [];
   const currency = currencyOf(record(cart.currency)?.code) ?? fallback;
-  const groups = record(cart.lineItems) ?? {};
-  return [...list(groups.physicalItems), ...list(groups.digitalItems), ...list(groups.customItems)].map(entry => {
+  const groups = record(cart.lineItems);
+  if (!groups || ![groups.physicalItems, groups.digitalItems, groups.customItems].some(Array.isArray)) return null;
+  return complete([...list(groups.physicalItems), ...list(groups.digitalItems), ...list(groups.customItems)].map(entry => {
     const item = record(entry) ?? {};
     const price = number(item.salePrice) ?? number(item.listPrice);
     const variant = list(item.options).map(option => {
@@ -142,7 +150,7 @@ export function mapPlatformCart(platform: Platform, json: unknown, origin: strin
     }).filter(Boolean).join(" · ");
     return line(item.id, item.name, variant || null, item.quantity, price === null ? null : toMinor(price, currency),
       currency, absolute(item.url, origin), absolute(item.imageUrl, origin));
-  }).filter((item): item is Item => item !== null);
+  }));
 }
 
 function decodeEntities(value: string | null) {

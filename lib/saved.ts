@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { priceCurrency, storeId } from "./cart";
-import { comparisonMode, comparisonProductUrl, comparisonUrl, dateRange } from "./comparison";
+import { itemCondition, comparisonMode, comparisonProductUrl, comparisonUrl, dateRange } from "./comparison";
 
 // A product kept from "Find live prices". It's a snapshot: the price is what the store showed when it was found.
 const amount = z.int().positive().max(1_000_000_000);
@@ -12,7 +12,7 @@ export const savedOffer = z.strictObject({
   pricePaise: amount,
   priceCurrency: priceCurrency.optional(),
   mrpPaise: amount.nullable(),
-  condition: z.enum(["new", "used", "refurbished"]),
+  condition: itemCondition,
   variant: z.string().trim().min(1).max(120).nullable(),
   location: z.string().trim().min(1).max(80).nullable(),
   deliveryText: z.string().trim().min(1).max(240).nullable(),

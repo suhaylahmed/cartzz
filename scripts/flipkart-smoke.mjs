@@ -146,8 +146,9 @@ const showsText = (container, text) => container.first().evaluate((root, text) =
 }, text).catch(() => false);
 const waitText = (container, text, label = text) => until(() => showsText(container, text), label);
 
-async function until(check, label) {
-  for (let attempt = 0; attempt < 70; attempt++) {
+async function until(check, label, timeout = 17_500) {
+  const deadline = performance.now() + timeout;
+  while (performance.now() < deadline) {
     const result = await check();
     if (result) return result;
     await new Promise(resolve => setTimeout(resolve, 250));
@@ -234,12 +235,8 @@ try {
   await cp(source, loaded, { recursive: true });
   const manifestPath = resolve(loaded, "manifest.json");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
-  assert(manifest.optional_host_permissions?.includes("https://www.amazon.in/*"), "Use a loopback pilot build with real adapters.");
-  assert(["https://www.myntra.com/*", "https://myntra.com/*"].every(host => manifest.optional_host_permissions.includes(host)),
-    "The normal pilot must let the shopper grant Myntra access.");
-  // Only the disposable test profile receives this grant. Routes below intercept all retailer and CDN traffic.
-  manifest.host_permissions.push(retailer + "/*", "https://flipkart.com/*", myntra + "/*", "https://myntra.com/*");
-  delete manifest.optional_host_permissions;
+  assert(manifest.host_permissions.includes("https://www.amazon.in/*"), "Use a loopback pilot build with real adapters.");
+  assert(["https://www.myntra.com/*", "https://myntra.com/*"].every(host => manifest.host_permissions.includes(host)));
   await writeFile(manifestPath, JSON.stringify(manifest));
   browser = await chromium.launchPersistentContext("", {
     channel: "chromium", headless: true, viewport: { width: 1800, height: 930 },
@@ -248,6 +245,7 @@ try {
   let textOnlyReader = false;
   let readerVisits = 0;
   let readerDelay = 0;
+  let unavailableReader = false;
   let readerPriceCase;
   let blockMyntraBag = false;
   await browser.route("https://**/*", route => {
@@ -261,6 +259,10 @@ try {
     if (url.origin === retailer) {
       const reader = url.pathname === "/viewcart" && url.searchParams.has("marketplace");
       if (reader) readerVisits++;
+      if (reader && unavailableReader) {
+        unavailableReader = false;
+        return route.fulfill({ contentType: "text/html", body: "<p>Loading cart</p>" });
+      }
       const textOnly = reader && textOnlyReader;
       return route.fulfill({ contentType: "text/html; charset=utf-8", body: shopPage(url.pathname,
         textOnly || url.searchParams.has("desktop"), url.searchParams.has("quiet"),
@@ -299,7 +301,6 @@ try {
   }, "pairing page ready");
   await pairButton.click();
   await pair.getByRole("heading", { name: "Chrome is paired." }).waitFor();
-  await popup.getByRole("switch", { name: "Flipkart", checked: false }).click();
   await popup.getByRole("switch", { name: "Flipkart", checked: true }).waitFor();
 
   const readCart = async (name = "flipkart") => (await (await browser.request.get(origin + "/api/dashboard")).json()).carts
@@ -407,6 +408,7 @@ try {
   await shop.bringToFront();
   await shop.goto(retailer + href + "?quiet&lag=2400");
   const visitsBeforeAdd = readerVisits;
+  unavailableReader = true;
   await shop.locator("[data-add=gold]").click();
   await until(async () => (await readCart()).items.some(item => item.name === "Test gold phone, 128 GB"),
     "add from a product page without an ID populates the cart with no cart navigation");
@@ -414,7 +416,7 @@ try {
   await web.getByRole("heading", { name: "Test gold phone, 128 GB", exact: true }).waitFor({ timeout: 19000 });
   assert.equal(new URL(shop.url()).pathname, href);
   assert.equal(await shop.locator("#result").textContent(), "");
-  assert(readerVisits >= visitsBeforeAdd + 2, "Retry the background reader if the first snapshot predates the change.");
+  assert(readerVisits >= visitsBeforeAdd + 2, "Retry the background reader when the first tab offers no snapshot.");
   assert.equal((await readCart()).items.length, 2);
   await shop.bringToFront();
   await shop.goto(retailer + "/search?q=controlled&quiet");
@@ -473,7 +475,6 @@ try {
   console.log("Verified Flipkart listing adds, the unlabeled sticky cart icon and its padding, delayed updates, live dashboard refresh, and history.");
 
   await popup.bringToFront();
-  await popup.getByRole("switch", { name: "Myntra", checked: false }).click();
   await popup.getByRole("switch", { name: "Myntra", checked: true }).waitFor();
   await shop.bringToFront();
   await shop.goto(myntra + "/checkout/cart");
@@ -540,7 +541,8 @@ try {
   const myntraItems = web.getByRole("list", { name: "Myntra cart and wishlist items" });
   const wishlist = myntraItems.locator(".wishlist-card");
   await myntraItems.getByText("Size L", { exact: true }).waitFor();
-  await wishlist.getByRole("link", { name: wish.name }).waitFor();
+  await wishlist.getByRole("link", { name: wish.name, exact: true }).waitFor();
+  assert.equal(await wishlist.getByRole("link", { name: "View product on Myntra — " + wish.name }).getAttribute("href"), wish.url);
   await wishlist.getByText("Wishlisted", { exact: true }).waitFor();
   assert.equal(await myntraItems.getByRole("button", { name: "Find better deals for " + wish.name }).count(), 4);
   await web.setViewportSize({ width: 390, height: 844 });
@@ -566,7 +568,7 @@ try {
   await collapse.focus();
   await web.keyboard.press("Enter");
   await web.getByRole("button", { name: "Expand Flipkart cart" }).waitFor();
-  assert.equal(await web.getByRole("list", { name: "Flipkart cart items" }).count(), 0);
+  await web.getByRole("list", { name: "Flipkart cart items" }).waitFor({ state: "hidden" });
   await myntraToggle.click();
   await web.getByRole("list", { name: "Myntra cart items" }).getByText("Size L", { exact: true }).waitFor();
   await web.getByRole("textbox", { name: "Search cart items" }).fill("Test silver phone");
@@ -629,7 +631,7 @@ try {
   await web.bringToFront();
   try {
     await until(async () => (await readCart()).items.some(item => item.key === skus.black && item.quantity === 4),
-      "background reader injection, delayed rendering, and the authoritative cart ID for a mismatched variant");
+      "background reader injection, delayed rendering, and the authoritative cart ID for a mismatched variant", 35_000);
   } catch (error) {
     const quantities = (await readCart()).items.map(item => [item.key, item.quantity]);
     throw new Error("Reader visits: " + (readerVisits - beforeReaderRegression) + "; quantities: " +

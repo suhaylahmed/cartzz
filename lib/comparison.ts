@@ -61,6 +61,9 @@ export type ComparisonResult = z.infer<typeof comparisonResult>;
 
 // Events streamed (NDJSON) by the live price agent behind "Find live prices".
 export const dateRange = z.object({ from: z.iso.date(), to: z.iso.date() }).refine(value => value.from <= value.to);
+export const itemCondition = z.enum(["new", "used", "refurbished", "renewed", "open_box", "unknown"]);
+export const conditionLabel = { new: "New", used: "Used", refurbished: "Refurbished", renewed: "Renewed",
+  open_box: "Open box", unknown: "Condition unknown" };
 export const liveOffer = z.object({
   id: z.string().min(1).max(253),
   store: z.string().min(1).max(120),
@@ -71,13 +74,28 @@ export const liveOffer = z.object({
   pricePaise: amount.positive(),
   priceCurrency: priceCurrency.optional(),
   mrpPaise: amount.positive().nullable(),
-  stock: z.enum(["in_stock", "out_of_stock", "unknown"]),
+  stock: z.enum(["in_stock", "out_of_stock", "unknown", "preorder", "backorder"]),
+  match: z.enum(["confirmed", "needs_confirmation"]).optional(),
+  missing: z.array(z.string()).optional(),
+  differences: z.array(z.string()).optional(),
+  matched: z.array(z.string()).optional(),
+  coverage: z.number().min(0).max(1).optional(),
+  functional: z.number().min(0).max(1).optional(),
+  family: z.string().optional(),
+  variantOfOriginal: z.boolean().optional(),
+  // Similar: another model made by the cart item's own brand.
+  sameBrand: z.boolean().optional(),
+  verification: z.enum(["Official brand store", "Vetted retailer", "Brand authorized reseller", "Platform verified seller"]).nullish(),
+  evidenceUrl: comparisonUrl.nullish(),
+  warranty: z.string().max(100).nullable().optional(),
   delivery: dateRange.nullable(),
   deliveryText: z.string().min(1).max(240).nullable(),
   via: z.enum(["http", "browser"]),
   cartStore: z.boolean(),
   checkedAt: z.iso.datetime({ offset: true }),
-  condition: z.enum(["new", "used", "refurbished"]).catch("new"),
+  condition: itemCondition.catch("unknown"),
+  // A retailer's ordinary product page that states no condition and shows no sign of second-hand stock.
+  conditionAssumed: z.boolean().optional().catch(false),
   variant: z.string().min(1).max(120).nullable().catch(null),
   location: z.string().min(1).max(80).nullable().catch(null),
   // A lower price the page offers through bank, card, app or coupon offers, quoted from the page.
@@ -100,13 +118,19 @@ export const agentEvent = z.discriminatedUnion("type", [
     url: comparisonUrl.optional(), detail: z.string().max(300).optional(),
   }),
   z.object({ type: z.literal("offer"), offer: liveOffer }),
+  // A matching listing at a store that didn't let the agent open it, so its price, stock and condition are unchecked.
+  z.object({ type: z.literal("lead"), url: comparisonUrl, title: z.string().min(1).max(200), store: z.string().min(1).max(60) }),
   z.object({ type: z.literal("plan"), query: z.string().min(1).max(220), edited: z.boolean(),
-    identity: z.string().max(300).optional(), kind: z.enum(["model", "generic"]).optional() }),
+    identity: z.string().max(300).optional(), kind: z.enum(["model", "generic"]).optional(),
+    // Similar: the cart item's brand, and the products the agent looks for by name.
+    brand: z.string().max(60).optional().catch(undefined), alternatives: z.array(z.string().max(120)).max(12).optional().catch(undefined) }),
   z.object({ type: z.literal("done"), checked: z.int().min(0), found: z.int().min(0),
     // Set when the agent replayed a check it finished a few minutes ago.
+    confirmed: z.int().nonnegative().optional(), rejected: z.int().nonnegative().optional(), partial: z.boolean().optional(),
     cachedAt: z.iso.datetime({ offset: true }).optional() }),
   z.object({ type: z.literal("error"), message: z.string().min(1).max(300) }),
 ]);
 export type AgentEvent = z.infer<typeof agentEvent>;
+export type AgentLead = Extract<AgentEvent, { type: "lead" }>;
 export type AgentStep = Extract<AgentEvent, { type: "step" }>;
 

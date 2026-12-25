@@ -17,5 +17,6 @@ export const viewport: Viewport = {
 };
 
 export default function Layout({ children }: Readonly<{ children: React.ReactNode }>) {
-  return <html lang="en-IN"><body>{children}</body></html>;
+  // Browser extensions can add attributes to <html> before React hydrates.
+  return <html lang="en-IN" suppressHydrationWarning><body>{children}</body></html>;
 }

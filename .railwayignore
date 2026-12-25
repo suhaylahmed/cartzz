@@ -1,0 +1,16 @@
+.git/
+.DS_Store
+.claude/
+.cursor/
+.demo-data/
+.impeccable/
+.next/
+.venv/
+.env*
+node_modules/
+extension-dist/
+**/__pycache__/
+**/*.tsbuildinfo
+playwright-report/
+probe-results/
+test-results/

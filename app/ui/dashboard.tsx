@@ -9,6 +9,8 @@ import { AnimatedNumber } from "@/components/ui/number-flow";
 import { TextShimmer } from "./agent-status";
 import { Brand } from "./brand";
 import { CartWorkspace, ProductThumbnail, StoreMark, timestamp } from "./cart-workspace";
+import { AdminLogin } from "./admin-login";
+import { GoogleButton } from "./google-button";
 import { Landing } from "./landing";
 import { Overview } from "./overview";
 import type { SavedList } from "@/lib/saved";
@@ -141,7 +143,7 @@ function HistoryTimeline({ history, failed, carts }: { history: HistoryPage | nu
 
 export default function Dashboard({ pairId }: { pairId?: string }) {
   const [data, setData] = useState<DashboardData | null | undefined>(undefined);
-  const [demo, setDemo] = useState(false);
+  const [auth, setAuth] = useState({ demo: false, admin: false, google: false, adminEmail: "" });
   const [selectedStore, setFilter] = useState<CartStore | "all">("all");
   const [allCartsVisit, setAllCartsVisit] = useState(0);
   const [view, setView] = useState<View>("carts");
@@ -204,8 +206,22 @@ export default function Dashboard({ pairId }: { pairId?: string }) {
     return run;
   }, []);
 
+  // Google sends the shopper back here with a reason when sign-in didn't finish.
   useEffect(() => {
-    void api<{ demo: boolean }>("config").then(config => setDemo(config.demo)).catch(() => {});
+    const url = new URL(window.location.href);
+    const reason = url.searchParams.get("sign-in");
+    if (!reason) return;
+    setProblem(reason === "cancelled" ? "Google sign-in was cancelled. You can try again whenever you’re ready."
+      : reason === "expired" ? "That Google sign-in expired. Try again."
+      : "Google sign-in didn’t finish. Try again.");
+    url.searchParams.delete("sign-in");
+    window.history.replaceState(window.history.state, "", url);
+  }, []);
+
+  useEffect(() => {
+    void api<{ demo: boolean; admin: boolean; google: boolean; adminEmail?: string }>("config")
+      .then(config => setAuth({ demo: config.demo, admin: config.admin, google: config.google, adminEmail: config.adminEmail ?? "" }))
+      .catch(() => {});
     void refresh();
     const visible = () => { if (!document.hidden) void refresh(); };
     // Sent by the extension in this browser right after it saves a cart change.
@@ -253,7 +269,7 @@ export default function Dashboard({ pairId }: { pairId?: string }) {
   }, [adding.length, data]);
 
   useEffect(() => {
-    if (data && selectedStore !== "all" && !data.carts.some(cart => storeBrand(cart.store) === selectedStore && cart.items.length)) {
+    if (data && selectedStore !== "all" && !data.carts.some(cart => storeBrand(cart.store) === selectedStore && (cart.items.length || cart.wishlisted.length))) {
       setFilter("all");
     }
   }, [data, selectedStore]);
@@ -305,9 +321,23 @@ export default function Dashboard({ pairId }: { pairId?: string }) {
     : offline && data ? <p className="notice error" role="status"><CircleAlert size={17} />
       Can’t reach Cartfolio right now. Showing your last synced carts and retrying.</p> : null;
 
+  const nextPath = pairId ? "/pair/" + pairId : "/";
+  const googleFirst = auth.google || (!auth.admin && !auth.demo);
   function signIn() {
     void act(async () => {
-      const result = await api<{ url: string }>("auth/sign-in", { next: pairId ? "/pair/" + pairId : "/" });
+      const result = await api<{ url: string }>("auth/sign-in", { next: nextPath });
+      window.location.assign(result.url);
+    });
+  }
+  function signInGoogle() {
+    void act(async () => {
+      const result = await api<{ url: string }>("auth/google", { next: nextPath });
+      window.location.assign(result.url);
+    });
+  }
+  function signInAdmin(email: string, password: string) {
+    void act(async () => {
+      const result = await api<{ url: string }>("auth/admin", { email, password, next: nextPath });
       window.location.assign(result.url);
     });
   }
@@ -317,7 +347,8 @@ export default function Dashboard({ pairId }: { pairId?: string }) {
     <TextShimmer className="splash-text">Loading your carts</TextShimmer>
   </div>;
 
-  if (!pairId && data === null) return <Landing demo={demo} busy={busy} problem={problem} onStart={signIn} />;
+  if (!pairId && data === null) return <Landing demo={auth.demo} admin={auth.admin} google={auth.google}
+    adminEmail={auth.adminEmail} busy={busy} problem={problem} onStart={signIn} onGoogle={signInGoogle} onAdmin={signInAdmin} />;
 
   if (!data || pairId) return <>
     <header className="topbar"><Brand /><a className="plain-link" href="/privacy">Privacy</a></header>
@@ -327,7 +358,7 @@ export default function Dashboard({ pairId }: { pairId?: string }) {
         {data === undefined ? <><h1>Cartfolio</h1><p role="status">Loading your dashboard…</p></>
           : pairId && data ? <>
             <h1>{approved ? "Chrome is paired." : "Pair your Chrome profile."}</h1>
-            {approved ? <><p>Return to the extension to enable the stores you want to track.</p>
+            {approved ? <><p>Supported stores are on. Open a store’s cart to sync its items.</p>
               <a href="/" className="button primary">Open dashboard <ArrowRight size={17} /></a></>
               : <><p>Enter the eight-character code shown in the Cartfolio extension. {data.device && "This will disconnect your current profile."}</p>
                 <form onSubmit={event => {
@@ -342,8 +373,11 @@ export default function Dashboard({ pairId }: { pairId?: string }) {
             <h1>{pairId ? "Sign in to pair Chrome." : "All your carts, together."}</h1>
             <p>{pairId ? "Once you’re signed in, enter the code shown in the extension."
               : "Add products as you shop. Come back to Cartfolio to see what’s in each cart and when it’s expected to arrive."}</p>
-            <button className="button primary" disabled={busy} onClick={signIn}>
-              {busy ? "Opening…" : demo ? "Open local dashboard" : "Continue with Google"} <ArrowRight size={17} /></button>
+            {googleFirst && <GoogleButton busy={busy} onClick={signInGoogle} />}
+            {auth.demo && !googleFirst && !auth.admin && <button className="button primary" disabled={busy} onClick={signIn}>
+              {busy ? "Opening…" : "Open local dashboard"} <ArrowRight size={17} /></button>}
+            {auth.admin && <AdminLogin busy={busy} emailHint={auth.adminEmail} secondary={googleFirst} onSubmit={signInAdmin} />}
+            {auth.demo && (googleFirst || auth.admin) && <button className="button ghost" disabled={busy} onClick={signIn}>Open local dashboard</button>}
             {!pairId && <ul className="welcome-points">
               <li><Check size={14} strokeWidth={3} aria-hidden="true" />Every cart in one view, grouped by store</li>
               <li><Check size={14} strokeWidth={3} aria-hidden="true" />Prices and expected delivery dates at a glance</li>
@@ -358,11 +392,11 @@ export default function Dashboard({ pairId }: { pairId?: string }) {
 
   const savedList = view === "saved" ? data.saved.find(list => list.id === savedListId) : undefined;
   const brands = groupCarts(data.carts);
-  const activeBrands = brands.filter(brand => brand.lines > 0);
+  const activeBrands = brands.filter(brand => (brand.lines > 0 || brand.carts.some(cart => cart.wishlisted.length > 0)));
   const filter = activeBrands.some(brand => brand.store === selectedStore) ? selectedStore : "all";
   const pageTitle = view === "history" ? "History" : view === "settings" ? "Settings" : view === "saved" ? savedList?.name ?? "Saved"
     : filter === "all" ? "All carts" : retailerName(filter);
-  const showOverview = view === "carts" && filter === "all" && activeBrands.length > 0;
+  const showOverview = view === "carts" && filter === "all" && activeBrands.some(brand => brand.lines > 0);
 
   return <>
     <a href="#main" className="skip">Skip to content</a>
@@ -380,10 +414,10 @@ export default function Dashboard({ pairId }: { pairId?: string }) {
         </nav>
         {activeBrands.length > 0 && <nav className="retailer-nav" aria-label="Retailers">
           <h2>Retailers</h2>
-          {activeBrands.map(({ store, lines }) => <button key={store} className="nav-entry retailer-entry"
+          {activeBrands.map(({ store, lines, carts }) => <button key={store} className="nav-entry retailer-entry"
             aria-current={view === "carts" && filter === store ? "page" : undefined}
             onClick={() => { changeView("carts"); setFilter(store); }}><StoreMark store={store} />
-            <span>{retailerName(store)}</span><small aria-hidden="true"><AnimatedNumber value={lines} /></small>
+            <span>{retailerName(store)}</span><small aria-hidden="true"><AnimatedNumber value={lines || carts.reduce((sum, c) => sum + c.wishlisted.length, 0)} /></small>
           </button>)}
         </nav>}
         <nav className="retailer-nav saved-nav" aria-label="Saved lists">
@@ -393,7 +427,7 @@ export default function Dashboard({ pairId }: { pairId?: string }) {
             onClick={() => { changeView("saved"); setSavedListId(list.id); }}><span className="saved-mark"><Bookmark size={14} /></span>
             <span>{list.name}</span>{list.items.length > 0 && <small aria-hidden="true"><AnimatedNumber value={list.items.length} /></small>}
           </button>)}
-          {!data.saved.length && <p className="saved-hint">Use <strong>Save</strong> on a Find better deals result to keep it here.</p>}
+          {!data.saved.length && <p className="saved-hint">Choose <strong>Find better deals</strong> on a cart item, then <strong>Save</strong> a result to keep it here.</p>}
         </nav>
         <div className="sidebar-foot">
           <button type="button" className={"chrome-card" + (data.device ? " paired" : "")} onClick={() => changeView("settings")}>
@@ -410,7 +444,7 @@ export default function Dashboard({ pairId }: { pairId?: string }) {
           <div className="app-header-brand"><Brand /></div>
           <div className="app-crumb"><span>Cartfolio</span><ChevronRight size={14} aria-hidden="true" /><strong>{pageTitle}</strong></div>
           <div className="topbar-tools">
-            {demo && <span className="local-tag">Local testing</span>}
+            {auth.demo && <span className="local-tag">Local testing</span>}
             <button className={data.device ? "button outline connection" : "button primary"} onClick={() => changeView("settings")}><Monitor size={17} />
               <span>{data.device ? "Chrome paired" : "Connect Chrome"}</span></button>
           </div>
@@ -457,7 +491,7 @@ export default function Dashboard({ pairId }: { pairId?: string }) {
               <span className="settings-icon"><Monitor size={21} /></span>
               <div><h2>Chrome profile</h2>
                 {data.device ? <p>Paired {timestamp.format(new Date(data.device.pairedAt))} IST. Pairing a new profile replaces this connection.</p>
-                  : <ol><li>{demo ? "Load the Cartfolio local extension in desktop Chrome." : "Install the Cartfolio extension in desktop Chrome."}</li>
+                  : <ol><li>{auth.demo ? "Load the Cartfolio local extension in desktop Chrome." : "Install the Cartfolio extension in desktop Chrome."}</li>
                     <li>Open the extension and choose Pair Chrome.</li><li>Enter the displayed code on the page that opens.</li></ol>}</div>
               {data.device && <button className="button outline" disabled={busy} onClick={() => setConfirm("disconnect")}>Disconnect Chrome</button>}
               {confirm === "disconnect" && <div className="notice confirmation" role="group" aria-label="Confirm disconnect">

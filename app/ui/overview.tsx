@@ -2,7 +2,8 @@
 
 import { Fragment, useState } from "react";
 import { CalendarDays, ChevronRight, IndianRupee, PackageCheck } from "lucide-react";
-import { type Cart, type Item, flipkartProductSearch, groupCarts, retailerName, retailerProductUrl, storeBrand, storeCurrency, type CartStore } from "@/lib/cart";
+import { type Cart, type Item, flipkartProductSearch, groupCarts, retailerName, retailerProductUrl, storeBrand, type CartStore } from "@/lib/cart";
+import { cartTotals } from "@/lib/money";
 import { AnimatedMoney, AnimatedNumber } from "@/components/ui/number-flow";
 import { deliveryLabel } from "@/lib/delivery";
 import { ProductThumbnail, StoreMark } from "./cart-workspace";
@@ -34,17 +35,8 @@ export function Overview({ carts, onStore }: { carts: Cart[]; onStore: (store: C
     .filter(item => item.delivery && item.delivery.to >= today)
     .map(item => ({ store: cart.store, item })))
     .sort((a, b) => a.item.delivery!.from.localeCompare(b.item.delivery!.from));
-  const storeRows = groupCarts(carts).filter(brand => brand.lines).map(brand => {
-    const sources = brand.carts.filter(cart => cart.items.length).map(cart => ({
-      currency: storeCurrency(cart.store),
-      units: cart.items.reduce((qty, item) => qty + item.quantity, 0),
-      unpriced: cart.items.reduce((qty, item) => qty + (item.pricePaise === null ? item.quantity : 0), 0),
-      amount: cart.items.reduce((sum, item) => sum + (item.pricePaise ?? 0) * item.quantity, 0)
-    }));
-    return { store: brand.store, units: sources.reduce((sum, source) => sum + source.units, 0),
-      unpricedUnits: sources.reduce((sum, source) => sum + source.unpriced, 0),
-      subtotal: sources.filter(source => source.units > source.unpriced) };
-  });
+  const storeRows = groupCarts(carts).filter(brand => brand.lines)
+    .map(brand => ({ store: brand.store, ...cartTotals(brand.carts) }));
 
   return <section className="overview" aria-labelledby="overview-title">
     <header className="overview-head">

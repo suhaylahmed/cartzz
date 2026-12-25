@@ -23,10 +23,20 @@ from pathlib import Path
 from urllib.parse import quote_plus
 
 AGENT_USER_AGENT = "Cartfolio/1.0"
+ALL_STORES_ENV = "CARTFOLIO_STORES_PERMITTED"
 PERMISSIONS_FILE_ENV = "CARTFOLIO_STORE_PERMISSIONS_FILE"
 MAX_STORE_SEARCHES = 4  # Store search pages usually need a browser render, so only a few run per check.
 
 _loaded = {"key": None, "stores": {}}
+
+
+def all_stores_permitted():
+    """The operator states that every store the agent opens has given permission, so robots.txt isn't consulted.
+
+    Set it only when that's true, and keep the written permissions. Like a registry entry, it never extends to
+    CAPTCHAs, challenges or refused requests: those pages are still skipped.
+    """
+    return os.getenv(ALL_STORES_ENV) == "1"
 
 
 def permission_entry(host, entry, today, clean_url, host_of):

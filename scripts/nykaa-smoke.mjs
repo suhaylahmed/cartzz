@@ -106,10 +106,8 @@ try {
   const manifestPath = resolve(loaded, "manifest.json");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
   const permissions = [retailer + "/*", "https://nykaa.com/*"];
-  assert(permissions.every(host => manifest.optional_host_permissions?.includes(host)));
+  assert(permissions.every(host => manifest.host_permissions.includes(host)));
   // The disposable profile gets access only to the mocked retailer.
-  manifest.host_permissions.push(...permissions);
-  manifest.optional_host_permissions = manifest.optional_host_permissions.filter(host => !permissions.includes(host));
   await writeFile(manifestPath, JSON.stringify(manifest));
   browser = await chromium.launchPersistentContext("", {
     channel: "chromium", headless: true,
@@ -144,7 +142,6 @@ try {
   await pair.getByLabel("Pairing code").fill(await code.getAttribute("data-code"));
   await pair.getByRole("button", { name: "Pair Chrome", exact: true }).click();
   await pair.getByRole("heading", { name: "Chrome is paired." }).waitFor();
-  await popup.getByRole("switch", { name: "Nykaa", checked: false }).click();
   await popup.getByRole("switch", { name: "Nykaa", checked: true }).waitFor();
 
   const cart = async () => (await (await browser.request.get(origin + "/api/dashboard")).json()).carts

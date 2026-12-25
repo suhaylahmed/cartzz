@@ -1,5 +1,5 @@
 import { priceCurrency, type PriceCurrency } from "../../lib/cart";
-import { toMinor } from "../../lib/web-stores";
+import { currencyCodes, toMinor } from "../../lib/web-stores";
 
 export function visible(node: Element | null): node is HTMLElement {
   if (!(node instanceof HTMLElement) || !node.getClientRects().length) return false;
@@ -41,17 +41,21 @@ export function safeKey(value: unknown) {
 }
 
 const symbols: [RegExp, PriceCurrency | "$" | "¥" | "kr" | "own"][] = [
-  [/US\$|USD/i, "USD"], [/C\$|CA\$|CAD/i, "CAD"], [/A\$|AU\$|AUD/i, "AUD"], [/S\$|SGD/i, "SGD"], [/HK\$|HKD/i, "HKD"],
+  [/\bUS\s*\$|\bUSD\b/i, "USD"], [/\b(?:C|CA|CDN)\s*\$|\bCAD\b/i, "CAD"], [/\b(?:A|AU)\s*\$|\bAUD\b/i, "AUD"], [/\bS\s*\$|\bSGD\b/i, "SGD"], [/\bHK\s*\$|\bHKD\b/i, "HKD"],
   [/NZ\$|NZD/i, "NZD"], [/R\$|BRL/i, "BRL"], [/MX\$|MXN/i, "MXN"], [/₹|\bRs\.?|\bINR\b/i, "INR"], [/£|\bGBP\b/i, "GBP"],
   [/€|\bEUR\b/i, "EUR"], [/₽|\bRUB\b|руб/i, "RUB"], [/\bAED\b|د\.إ|\u20C3/i, "AED"], [/\bSAR\b|﷼|ر\.س/i, "SAR"], [/₩|\bKRW\b/i, "KRW"],
   [/₺|\bTRY\b/i, "TRY"], [/zł|\bPLN\b/i, "PLN"], [/\bCHF\b/i, "CHF"], [/₪|\bILS\b/i, "ILS"], [/\bJPY\b|円/i, "JPY"],
+  [/₡|\bCRC\b/i, "CRC"], [/(?:^|\s)Q\.?\s*\d|\bGTQ\b/i, "GTQ"], [/(?:^|\s)L\.?\s*\d|\bHNL\b/i, "HNL"],
   [/\bCNY\b|RMB|元/i, "CNY"], [/₱|\bPHP\b/i, "PHP"], [/฿|\bTHB\b/i, "THB"], [/₫|\bVND\b/i, "VND"], [/\bRM\b|\bMYR\b/i, "MYR"],
   [/\bRp\b|\bIDR\b/i, "IDR"], [/\bQAR\b/i, "QAR"], [/\bKWD\b/i, "KWD"], [/\bZAR\b/i, "ZAR"], [/\bEGP\b/i, "EGP"],
   [/\$/, "$"], [/¥/, "¥"], [/\bkr\b/i, "kr"],
   // A private-use glyph from a store's icon font (noon draws the new dirham sign this way) means the store's own currency.
   [/[\uE000-\uF8FF]/, "own"]
 ];
-const amountPattern = /(?:[A-Z]{2,3}\$?|[₹£€₽₩₺₪₱฿₫$¥﷼\u20C3\uE000-\uF8FF]|Rs\.?|RM|Rp|zł|kr|د\.إ|ر\.س)\s?-?\d[\d.,\s']*\d?|\d[\d.,\s']*\s?(?:[₹£€₽₩₺₪₱฿₫$¥]|zł|kr|руб\.?|[A-Z]{3}\b)/g;
+const amountPattern = /(?:[A-Z]{2,3}\s*\$?|[CASR]\s*\$|\b[QL]\.?|[₹£€₽₩₺₪₱฿₫$¥﷼₡\u20C3\uE000-\uF8FF]|Rs\.?|RM|Rp|zł|kr|د\.إ|ر\.س)\s?-?\d[\d.,\s']*\d?|\d[\d.,\s']*\s?(?:[₹£€₽₩₺₪₱฿₫$¥₡]|zł|kr|руб\.?|[A-Z]{3}\b)/g;
+const currencyTag = new RegExp(`\\b(?:${currencyCodes.join("|")})\\b`, "i");
+const localizedDigits = (text: string) => text.normalize("NFKC").replace(/[٠-٩۰-۹]/g, digit => String(digit.charCodeAt(0) & 15))
+  .replace(/\u066B/g, ".").replace(/\u066C/g, ",");
 
 export type Money = { minor: number; currency: PriceCurrency };
 
@@ -59,7 +63,7 @@ export type Money = { minor: number; currency: PriceCurrency };
 export function amounts(text: string | null | undefined, fallback: PriceCurrency): Money[] {
   if (!text || text.length > 600) return [];
   const found: Money[] = [];
-  for (const match of text.matchAll(amountPattern)) {
+  for (const match of localizedDigits(text).matchAll(amountPattern)) {
     const money = parseMoney(match[0], fallback);
     if (money) found.push(money);
   }
@@ -67,14 +71,18 @@ export function amounts(text: string | null | undefined, fallback: PriceCurrency
 }
 
 export function parseMoney(text: string, fallback: PriceCurrency): Money | null {
+  text = localizedDigits(text);
+  if (/(?:^|[^\d])[-−]\s*\d/.test(text)) return null;
+  const explicit = currencyOf(text.match(currencyTag)?.[0]);
   const symbol = symbols.find(([pattern]) => pattern.test(text))?.[1];
-  if (!symbol) return null;
-  const dollar = ["USD", "CAD", "AUD", "SGD", "HKD", "NZD", "MXN"];
-  const currency: PriceCurrency = symbol === "$" ? (dollar.includes(fallback) ? fallback : "USD")
+  if (!symbol && !explicit) return null;
+  const dollar = ["USD", "CAD", "AUD", "SGD", "HKD", "NZD", "MXN", "CLP", "ARS", "COP"];
+  const nicaragua = fallback === "NIO" && /\bC\s*\$/i.test(text);
+  const currency: PriceCurrency = explicit ?? (nicaragua ? "NIO" : symbol === "$" ? (dollar.includes(fallback) ? fallback : "USD")
     : symbol === "¥" ? (fallback === "CNY" ? "CNY" : "JPY")
     : symbol === "own" ? fallback
     : symbol === "kr" ? (["SEK", "NOK", "DKK"].includes(fallback) ? fallback : "SEK")
-    : symbol;
+    : symbol ?? fallback);
   const digits = text.replace(/[^\d.,']/g, "").replace(/'/g, "");
   if (!/\d/.test(digits)) return null;
   const amount = parseNumber(digits);
@@ -138,8 +146,9 @@ export function jsonLdProducts(): JsonLd[] {
 }
 
 export function quantityFrom(text: string | null | undefined) {
-  const match = text?.match(/^(?:(?:qty|quantity|menge|cantidad|quantité)\s*:?\s*)?(\d{1,3})$/i)
-    ?? text?.match(/\b(?:qty|quantity)\s*:?\s*(\d{1,3})\b/i);
+  const value = text && localizedDigits(text);
+  const match = value?.match(/^(?:(?:qty|quantity|menge|cantidad|quantité|qté|quantità|quantidade|aantal|数量|كمية)\s*:?\s*)?(\d{1,3})$/i)
+    ?? value?.match(/(?:qty|quantity|quantité|cantidad|menge|数量)\s*:?\s*(\d{1,3})\b/i);
   return match && +match[1] > 0 && +match[1] <= 999 ? +match[1] : null;
 }
 

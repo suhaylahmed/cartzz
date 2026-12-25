@@ -1,19 +1,21 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { type Cart, type CartStore, type Change, type History, type Item, type Observation, type StoreId,
   amazonStoreIds, coreStoreIds, isAmazonStore, isWebStore, myntraBagKey, productImageUrl, productUrl, reconcile, storeCurrency, storeIds } from "../lib/cart";
-import { cleanStoreName, maxWebStores, webDomain } from "../lib/web-stores";
+import { allWebStorefronts, catalogStoreId, cleanStoreName, defaultWebStores, maxWebStores, retailerRegions, webDomain,
+  type RegionalRetailer } from "../lib/web-stores";
 import type { z } from "zod";
 import { type SavedList, type SavedOffer, saveInput, savedLimits } from "../lib/saved";
-import { appOrigin, database, demoMode, fixtureMode, type Query } from "./db";
+import { appOrigin, database, demoMode, fixtureMode, localDataMode, type Query } from "./db";
 
 type CartRow = Omit<Cart, "available" | "syncedAt"> & {
   synced_at: Date | string | null; last_sequence: string | number; last_document: string | number;
 };
 type Device = { id: string; user_id: string; created_at: Date | string };
 type Flag = { store: CartStore | "web"; live_enabled: boolean };
+const defaultCartStores = [...storeIds, ...defaultWebStores];
 /** A web store needs both its own flag and the global 'web' switch. */
 function available(flag?: Flag, web?: Flag) {
-  if (demoMode()) return true;
+  if (demoMode() || localDataMode()) return true;
   return !!flag?.live_enabled && (!isWebStore(flag.store) || !!web?.live_enabled);
 }
 
@@ -56,12 +58,31 @@ async function readCarts(db: Query, user: string) {
     db.query<CartRow>("select * from cartfolio.carts where user_id = $1", [user])
   ]);
   const web = flags.find(flag => flag.store === "web");
-  const known = (fixtureMode() ? coreStoreIds : storeIds).map(store => publicCart(store, available(flags.find(flag => flag.store === store)),
-    rows.find(row => row.store === store)));
-  // Web stores appear once the shopper has turned them on at least once.
+  const byStore = new Map(rows.map(row => [row.store, row]));
+  const byFlag = new Map(flags.map(flag => [flag.store, flag]));
+  const known = (fixtureMode() ? coreStoreIds : storeIds).map(store => publicCart(store, available(byFlag.get(store)), byStore.get(store)));
   const webCarts = rows.filter(row => isWebStore(row.store)).map(row =>
-    publicCart(row.store, available(flags.find(flag => flag.store === row.store), web), row));
-  return [...known, ...webCarts];
+    publicCart(row.store, available(byFlag.get(row.store), web), row));
+  const defaultsPending = known.some(cart => cart.available && !byStore.has(cart.store)) ||
+    (!fixtureMode() && (demoMode() || localDataMode() || web?.live_enabled) && defaultWebStores.some(store =>
+      !byStore.has(store) && byFlag.get(store)?.live_enabled !== false));
+  return { carts: [...known, ...webCarts], defaultsPending: !!defaultsPending, webAvailable: available({ store: "web", live_enabled: !!web?.live_enabled }) };
+}
+
+async function ensureDefaultStores(db: Query, user: string) {
+  const local = demoMode() || localDataMode();
+  const { rows: [web] } = await db.query<Flag>("select * from cartfolio.store_flags where store = 'web' for share");
+  const catalog = !fixtureMode() && (local || web?.live_enabled) ? allWebStorefronts : [];
+  const ids = catalog.map(catalogStoreId);
+  if (ids.length) {
+    await db.query("insert into cartfolio.store_flags(store, live_enabled) select unnest($1::text[]), true on conflict do nothing", [ids]);
+    await db.query("insert into cartfolio.web_stores(store, name) select * from unnest($1::text[], $2::text[]) on conflict do nothing",
+      [ids, catalog.map(entry => entry.name)]);
+  }
+  await db.query(
+    "insert into cartfolio.carts(user_id, store, enabled, revision) " +
+    "select $1, store, true, 1 from cartfolio.store_flags where store = any($2::text[]) and (live_enabled or $3) " +
+    "on conflict (user_id, store) do nothing", [user, [...(fixtureMode() ? coreStoreIds : storeIds), ...ids], local]);
 }
 
 export async function rateLimit(db: Query, scope: string, source: string, limit: number, windowMs = 300_000) {
@@ -104,8 +125,9 @@ export async function approvePairing(user: string, id: string, code: string) {
     await db.query("delete from cartfolio.devices where user_id = $1", [user]);
     await db.query("insert into cartfolio.devices(id, user_id, digest) values ($1, $2, $3)",
       [id, user, request.token_digest]);
-    await db.query("update cartfolio.carts set enabled = false, revision = revision + 1, baseline = false, " +
-      "attention = synced_at is not null, last_sequence = 0, last_document = 0 where user_id = $1", [user]);
+    await db.query("update cartfolio.carts set enabled = enabled and store = any($2::text[]), revision = revision + 1, baseline = false, " +
+      "attention = synced_at is not null, last_sequence = 0, last_document = 0 where user_id = $1", [user, defaultCartStores]);
+    await ensureDefaultStores(db, user);
   });
 }
 
@@ -126,21 +148,55 @@ async function restoreFlipkartLinks(db: Query, user: string, items: Item[]) {
 export async function dashboard(user: string) {
   const db = await database();
   // Independent reads: no transaction round trips on the dashboard's hot path.
-  const [{ rows: [device] }, carts, saved] = await Promise.all([
+  const [{ rows: [device] }, { carts }, saved] = await Promise.all([
     db.query<Pick<Device, "created_at">>("select created_at from cartfolio.devices where user_id = $1", [user]),
     readCarts(db, user),
     readSaved(db, user)
   ]);
   await restoreFlipkartLinks(db, user, carts.find(cart => cart.store === "flipkart")?.items ?? []);
-  return { device: device ? { pairedAt: device.created_at } : null, carts, saved, demo: demoMode() };
+  return { device: device ? { pairedAt: device.created_at } : null,
+    carts: device ? carts : carts.map(cart => ({ ...cart, enabled: false })), saved, demo: demoMode() };
 }
 
 export async function deviceState(token: string) {
   const db = await database();
   const device = await activeDevice(db, token);
-  const carts = await readCarts(db, device.user_id);
-  return { carts: carts.map(({ store, enabled, available, revision, baseline, attention }) =>
+  const { carts, defaultsPending, webAvailable } = await readCarts(db, device.user_id);
+  return { defaultsPending, webAvailable, carts: carts.map(({ store, enabled, available, revision, baseline, attention }) =>
     ({ store, enabled, available, revision, baseline, attention })) };
+}
+
+export async function enableDefaultStores(token: string) {
+  const db = await database();
+  const { user_id: user } = await activeDevice(db, token);
+  await db.transaction(async tx => {
+    await accountLock(tx, user);
+    await activeDevice(tx, token);
+    await ensureDefaultStores(tx, user);
+  });
+  return deviceState(token);
+}
+
+export async function setRetailerConsent(token: string, retailer: RegionalRetailer, enabled: boolean) {
+  const db = await database();
+  const { user_id: user } = await activeDevice(db, token);
+  await db.transaction(async tx => {
+    await accountLock(tx, user);
+    await activeDevice(tx, token);
+    const ids = retailerRegions(retailer).map(catalogStoreId);
+    const { rows } = await tx.query<Flag>(
+      "select * from cartfolio.store_flags where store = any($1::text[]) or store = 'web' order by store for share", [ids]);
+    const web = rows.find(row => row.store === "web");
+    const regions = rows.filter(row => row.store !== "web");
+    if (!regions.length || (enabled && !regions.some(region => available(region, web)))) {
+      throw new HttpError(409, "This retailer is unavailable.");
+    }
+    await tx.query("insert into cartfolio.carts(user_id, store, enabled, revision) " +
+      "select $1, unnest($2::text[]), $3, 1 on conflict (user_id, store) do update " +
+      "set enabled = excluded.enabled, revision = cartfolio.carts.revision + 1, attention = cartfolio.carts.synced_at is not null " +
+      "where cartfolio.carts.enabled <> excluded.enabled", [user, regions.map(region => region.store), enabled]);
+  });
+  return deviceState(token);
 }
 
 export async function setConsent(store: CartStore, enabled: boolean, identity: { token: string } | { user: string }, name?: string) {
@@ -150,9 +206,12 @@ export async function setConsent(store: CartStore, enabled: boolean, identity: {
     await accountLock(db, user);
     if ("token" in identity) await activeDevice(db, identity.token);
     if (enabled && isWebStore(store)) {
-      const { rows: [{ count }] } = await db.query<{ count: string }>(
-        "select count(*) from cartfolio.carts where user_id = $1 and store like 'web:%' and store <> $2", [user, store]);
-      if (Number(count) >= maxWebStores) throw new HttpError(409, `You can track up to ${maxWebStores} other stores.`);
+      if (!defaultWebStores.includes(store)) {
+        const { rows: [{ count }] } = await db.query<{ count: string }>(
+          "select count(*) from cartfolio.carts where user_id = $1 and store like 'web:%' and store <> $2 and not (store = any($3::text[]))",
+          [user, store, defaultWebStores]);
+        if (Number(count) >= maxWebStores) throw new HttpError(409, `You can track up to ${maxWebStores} other stores.`);
+      }
       // A web store's own flag starts on; the global 'web' switch still governs all of them.
       await db.query("insert into cartfolio.store_flags(store, live_enabled) values ($1, true) on conflict do nothing", [store]);
       await db.query("insert into cartfolio.web_stores(store, name) values ($1, $2) on conflict (store) do nothing",
@@ -368,8 +427,8 @@ export async function disconnect(user: string, erase: boolean) {
       await db.query("delete from cartfolio.history where user_id = $1", [user]);
       await db.query("delete from cartfolio.carts where user_id = $1", [user]);
     } else {
-      await db.query("update cartfolio.carts set enabled = false, revision = revision + 1, baseline = false, " +
-        "attention = synced_at is not null where user_id = $1", [user]);
+      await db.query("update cartfolio.carts set enabled = enabled and store = any($2::text[]), revision = revision + 1, baseline = false, " +
+        "attention = synced_at is not null where user_id = $1", [user, defaultCartStores]);
     }
   });
 }

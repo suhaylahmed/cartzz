@@ -1,21 +1,13 @@
 import { comparisonProductUrl, comparisonResult, isCatalogUrl, type ComparisonInput, type ComparisonResult } from "@/lib/comparison";
-import type { Item } from "@/lib/cart";
+import { retailerProductUrl, type Item } from "@/lib/cart";
 import { database } from "./db";
 import { dashboard, HttpError, rateLimit, repairSavedProductLink, savedProduct } from "./repository";
+import { agentEndpoint } from "./agent";
 
 const active = new Map<string, Promise<ComparisonResult>>();
 
 function settings() {
-  const base = process.env.CARTFOLIO_AGENT_URL;
-  const token = process.env.CARTFOLIO_AGENT_TOKEN;
-  if (process.env.CARTFOLIO_COMPARE_ENABLED !== "1" || !base || !token || token.length < 32) return null;
-  try {
-    const url = new URL(base);
-    const local = url.protocol === "http:" && ["127.0.0.1", "localhost"].includes(url.hostname);
-    if ((!local && url.protocol !== "https:") || url.username || url.password || url.pathname !== "/" ||
-        url.search || url.hash) return null;
-    return { url: new URL("/compare", url), token };
-  } catch { return null; }
+  return process.env.CARTFOLIO_COMPARE_ENABLED === "1" ? agentEndpoint("/compare") : null;
 }
 
 export async function compareCartItem(userId: string, input: ComparisonInput, signal: AbortSignal, streaming = false, offersOnly = false) {
@@ -80,11 +72,11 @@ async function lookup(config: NonNullable<ReturnType<typeof settings>>, userId: 
       headers: { "Content-Type": "application/json", Accept: streaming ? "application/x-ndjson" : "application/json",
         ...(offersOnly ? { "X-Cartfolio-Results": "offers-only" } : {}),
         Authorization: "Bearer " + config.token },
-      body: JSON.stringify({ store: input.store, name: item.name, variant: item.variant, url: item.url,
-        ...(streaming ? { mode: input.mode ?? "exact", ...(input.query ? { query: input.query } : {}),
+      body: JSON.stringify({ store: input.store, name: item.name, variant: item.variant, url: retailerProductUrl(item, input.store),
+        ...(streaming && !offersOnly ? { pricePaise: item.pricePaise, quantity: item.quantity, mode: input.mode ?? "exact", ...(input.query ? { query: input.query } : {}),
           ...(input.fresh ? { fresh: true } : {}) } : {}) }),
-      // The live agent streams for up to ~90 s while it opens store pages; the JSON path stays short.
-      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(streaming ? 105_000 : 25_000)])
+      // Allow the agent's 75-second deadline plus transfer time within the 90-second route limit.
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(streaming ? 85_000 : 25_000)])
         : AbortSignal.timeout(25_000),
       redirect: "error",
       cache: "no-store",

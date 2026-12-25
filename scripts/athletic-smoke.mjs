@@ -98,10 +98,8 @@ try {
   const manifestPath = resolve(loaded, "manifest.json");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
   const permissions = athleticStoreIds.flatMap(storePermissionPatterns);
-  assert(permissions.every(host => manifest.optional_host_permissions.includes(host)));
+  assert(permissions.every(host => manifest.host_permissions.includes(host)));
   // The disposable profile is routed entirely to test pages.
-  manifest.host_permissions.push(...permissions);
-  manifest.optional_host_permissions = manifest.optional_host_permissions.filter(host => !permissions.includes(host));
   await writeFile(manifestPath, JSON.stringify(manifest));
   browser = await chromium.launchPersistentContext("", {
     channel: "chromium", headless: true,
@@ -148,10 +146,11 @@ try {
     const name = stores[store].name;
     assert.equal((await cart(store)).items.length, 0);
     await web.bringToFront();
-    await popup.getByRole("switch", { name, checked: false, exact: true }).click();
     await popup.getByRole("switch", { name, checked: true, exact: true }).waitFor();
+    await shop.bringToFront();
+    await shop.goto(cartUrl(store));
     await until(async () => (await cart(store)).items[0]?.quantity === 1, name + " existing bag");
-    assert(cartVisits[store] > 0, "Connecting a store reads its existing bag.");
+    assert(cartVisits[store] > 0, "Visiting the cart reads its existing bag.");
 
     await shop.bringToFront();
     await shop.goto(productUrl(store));
@@ -191,6 +190,12 @@ try {
     await until(async () => (await cart(store)).items[0]?.quantity === 3, name + " quantity edit");
     await shop.getByRole("button", { name: "Remove fixture item" }).click();
     await until(async () => (await cart(store)).items.length === 0, name + " cart removal");
+    if (store === "reebok") {
+      const syncedAt = (await cart(store)).syncedAt;
+      await shop.goto(cartUrl(store));
+      await until(async () => (await cart(store)).syncedAt !== syncedAt, "direct read of a confirmed empty Reebok bag");
+      assert.equal((await cart(store)).items.length, 0);
+    }
     console.log("Verified", name, "existing bag, storefront add, unit price, quantity edit, and removal.");
   }
 } finally {

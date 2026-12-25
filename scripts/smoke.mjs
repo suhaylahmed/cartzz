@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { chromium } from "playwright";
 
 const origin = process.env.CARTFOLIO_ORIGIN || "http://127.0.0.1:3000";
-const extension = resolve("extension-dist/fixtures");
+const extension = resolve(process.env.CARTFOLIO_EXTENSION_DIR || "extension-dist/fixtures");
 const screenshots = process.env.CARTFOLIO_QA_DIR;
 async function until(predicate, label) {
   const deadline = Date.now() + 22000;
@@ -40,7 +40,7 @@ try {
   await pair.getByLabel("Pairing code").fill(code);
   await pair.getByRole("button", { name: "Pair Chrome", exact: true }).click();
   await pair.getByRole("heading", { name: "Chrome is paired." }).waitFor();
-  await popup.getByRole("switch", { name: "Myntra", checked: false }).waitFor();
+  await popup.getByRole("switch", { name: "Myntra", checked: true }).waitFor();
 
   const seeds = [
     ["myntra", "Myntra", "Weekend Linen Shirt"],
@@ -59,7 +59,6 @@ try {
     }, id + " " + name + " " + assertion);
   const shop = await context.newPage();
   for (const [store, label, item] of seeds) {
-    await popup.getByRole("switch", { name: label, checked: false }).click();
     await popup.getByRole("switch", { name: label, checked: true }).waitFor();
     await shop.bringToFront();
     await shop.goto(origin + "/demo/" + store + "/shop");

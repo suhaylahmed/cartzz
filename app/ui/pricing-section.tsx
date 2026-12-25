@@ -54,9 +54,9 @@ const priceFormat = {
   maximumFractionDigits: 0
 } as const;
 
-type PricingProps = { demo: boolean; busy: boolean; problem: string; onStart: () => void };
+type PricingProps = { demo: boolean; admin: boolean; busy: boolean; problem: string; onStart: () => void };
 
-export function PricingSection({ demo, busy, problem, onStart }: PricingProps) {
+export function PricingSection({ demo, admin, busy, problem, onStart }: PricingProps) {
   const [period, setPeriod] = useState<"monthly" | "yearly">("monthly");
 
   return (
@@ -97,7 +97,7 @@ export function PricingSection({ demo, busy, problem, onStart }: PricingProps) {
                   {available ? (
                     <>
                       <button type="button" className="button primary lp-shine" disabled={busy} onClick={onStart}>
-                        {busy ? "Opening…" : demo ? "Open dashboard" : "Get started"} <ArrowRight size={16} aria-hidden="true" />
+                        {busy ? "Opening…" : admin ? "Admin sign in" : demo ? "Open dashboard" : "Get started"} <ArrowRight size={16} aria-hidden="true" />
                       </button>
                       {problem && <p className="notice error lp-pricing-error" role="alert">{problem}</p>}
                     </>

@@ -74,10 +74,11 @@ try {
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
   const amazonPermissions = amazonStoreIds.flatMap(storePermissionPatterns);
   const flipkartPermissions = ["https://www.flipkart.com/*", "https://flipkart.com/*"];
-  assert.deepEqual(new Set(manifest.optional_host_permissions), new Set([...storeIds.flatMap(storePermissionPatterns), "https://*/*"]));
+  assert(manifest.host_permissions.includes("https://*/*"));
+  assert(storeIds.flatMap(storePermissionPatterns).every(pattern => manifest.host_permissions.includes(pattern)));
   // Grant the mocked retailer hosts only in the isolated test extension.
   // Every Amazon request in this test profile is served by the HTML above.
-  manifest.host_permissions.push(...amazonPermissions);
+  manifest.host_permissions = [...manifest.host_permissions.filter(host => host.startsWith("http://")), ...amazonPermissions];
   manifest.optional_host_permissions = flipkartPermissions;
   await writeFile(manifestPath, JSON.stringify(manifest));
   context = await chromium.launchPersistentContext("", {
@@ -85,6 +86,16 @@ try {
     args: ["--disable-extensions-except=" + testExtension, "--load-extension=" + testExtension]
   });
   let blockCart = true;
+  let canadaQuantity = 0;
+  const canada = "https://www.amazon.ca";
+  await context.route(canada + "/**", route => route.fulfill({
+    contentType: "text/html; charset=utf-8",
+    body: canadaQuantity ? `<main id="sc-active-cart"><li id="sc-active-canada">
+      <a class="sc-product-link" href="/gp/product/${asins.stand}">Canada cart item</a>
+      <span class="sc-product-price">$19.99</span>
+      <button aria-label="Increase quantity by one, Quantity is ${canadaQuantity}">+</button>
+    </li></main>` : '<p id="sc-empty-cart">Your Amazon Cart is empty</p>'
+  }));
   await context.route("https://www.amazon.com/**", route => route.fulfill({
     contentType: "text/html", body: "<h1>Your Amazon Cart is empty</h1>"
   }));
@@ -105,7 +116,10 @@ try {
   const web = context.pages()[0] ?? await context.newPage();
   await web.goto(origin);
   const welcomeButton = web.getByRole("button", { name: "Open local dashboard" });
-  await checkPrimaryStyle(welcomeButton, "14px");
+  await welcomeButton.waitFor();
+  const { admin } = await (await context.request.get(origin + "/api/config")).json();
+  if (admin) await checkPrimaryStyle(web.locator(".admin-login .primary"));
+  else await checkPrimaryStyle(welcomeButton, "14px");
   const qaDir = process.env.CARTFOLIO_QA_DIR;
   if (qaDir) {
     await mkdir(qaDir, { recursive: true });
@@ -144,9 +158,10 @@ try {
   await pair.getByLabel("Pairing code").fill(code);
   await pair.getByRole("button", { name: "Pair Chrome", exact: true }).click();
   await pair.getByRole("heading", { name: "Chrome is paired." }).waitFor();
-  await popup.getByRole("switch", { name: "Amazon", checked: false, exact: true }).click();
   await popup.getByRole("switch", { name: "Amazon", checked: true, exact: true }).waitFor();
   await popup.getByText("Paired", { exact: true }).waitFor();
+  await web.getByRole("heading", { name: "No cart items synced yet" }).waitFor();
+  await web.getByText(/retailers? syncing/).waitFor();
   // Before pairing the footer link is deliberately secondary; once paired it becomes the primary action.
   await checkPrimaryStyle(popup.getByRole("link", { name: "Open dashboard" }));
   await popup.getByRole("switch", { name: "Flipkart", checked: false }).waitFor();
@@ -176,7 +191,7 @@ try {
   await web.bringToFront();
   try {
     await web.getByRole("button", { name: "Expand Amazon cart", exact: true }).click({ timeout: 4000 });
-    await web.getByRole("list", { name: "Amazon cart items" }).getByRole("link", { name: "Test stand" })
+    await web.getByRole("list", { name: "Amazon cart items" }).getByRole("link", { name: "Test stand", exact: true })
       .waitFor({ timeout: 4000 });
     const elapsed = Date.now() - clickedAt;
     // No baseline yet means the add itself was accepted, ahead of the background cart read.
@@ -245,9 +260,9 @@ try {
   await web.bringToFront();
   await web.reload();
   await web.getByRole("navigation", { name: "Retailers", exact: true }).getByRole("button", { name: "Amazon", exact: true }).click();
-  await web.getByRole("link", { name: "Test stand" }).waitFor();
-  await web.getByRole("link", { name: "Test cable" }).waitFor();
-  await web.getByRole("link", { name: "Test lamp" }).waitFor();
+  await web.getByRole("link", { name: "Test stand", exact: true }).waitFor();
+  await web.getByRole("link", { name: "Test cable", exact: true }).waitFor();
+  await web.getByRole("link", { name: "Test lamp", exact: true }).waitFor();
   await web.getByRole("heading", { name: "Amazon cart" }).waitFor();
   const openCart = web.getByRole("link", { name: "Open cart", exact: true });
   await checkPrimaryStyle(openCart);
@@ -257,7 +272,7 @@ try {
   const cartSearch = web.getByRole("textbox", { name: "Search cart items" });
   await cartSearch.fill("cable");
   assert.equal(await web.getByRole("status").ariaSnapshot(), "- status: 1 matching product");
-  assert.equal(await web.getByRole("link", { name: "Test stand" }).count(), 0);
+  assert.equal(await web.getByRole("link", { name: "Test stand", exact: true }).count(), 0);
   await cartSearch.fill("missing product");
   await web.getByRole("heading", { name: "No matching products" }).waitFor();
   await web.getByRole("button", { name: "Clear cart search" }).click();
@@ -322,6 +337,21 @@ try {
   await until(async () => (await row(asins.toast))?.pricePaise === 53900, "confirmed Amazon add with the background cart unavailable");
   assert.equal((await row(asins.toast)).quantity, 1);
   assert.equal(new URL(search.url()).pathname, "/dp/" + asins.toast);
+  const canadaTab = await context.newPage();
+  const canadaCart = async () => (await (await context.request.get(origin + "/api/dashboard")).json())
+    .carts.find(cart => cart.store === "amazon-ca");
+  canadaQuantity = 2;
+  await canadaTab.bringToFront();
+  await canadaTab.goto(canada + "/gp/cart/view.html");
+  await until(async () => (await canadaCart()).items[0]?.quantity === 2, "Amazon Canada cart snapshot");
+  const [canadianItem] = (await canadaCart()).items;
+  assert.equal(canadianItem.priceCurrency, "CAD");
+  assert.equal(canadianItem.pricePaise, 1999);
+  assert.equal(canadianItem.url, canada + "/dp/" + asins.stand);
+  assert.equal((await row(asins.stand)).pricePaise, 69900, "Regional carts keep separate observations");
+  canadaQuantity = 0;
+  await canadaTab.reload();
+  await until(async () => (await canadaCart()).items.length === 0, "Amazon Canada cart removal");
   console.log("Verified Amazon capture from results and product pages, including a compact button and a confirmation while the cart is unavailable.");
 } finally {
   if (context) {

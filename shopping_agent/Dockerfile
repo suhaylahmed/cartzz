@@ -3,7 +3,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PLAYWRIGHT_BROWSERS_PATH=/ms-pl
 WORKDIR /app
 COPY shopping-agent.requirements.txt .
 # Chromium for Scrapling's browser fallback (Patchright) and for Playwright.
-RUN pip install --no-cache-dir -r shopping-agent.requirements.txt \
+RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 \
+    && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir -r shopping-agent.requirements.txt \
     && python -m playwright install --with-deps chromium \
     && python -m patchright install chromium \
     && chmod -R a+rX /ms-playwright \

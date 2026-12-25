@@ -1,17 +1,17 @@
 import { type CartStore, isWebStore, retailerName, storeBrand, storeLogo, type StoreId } from "../lib/cart";
-import { catalogEntry, webCatalog, type WebGroup, type WebStoreId } from "../lib/web-stores";
-import { demo, origin, patterns, webStore } from "./config";
+import { allWebStorefronts, catalogEntry, catalogStoreId, retailerRegions, type WebGroup, type WebStoreId } from "../lib/web-stores";
+import { demo, discoveryOrigin, origin, patterns } from "./config";
 
 declare const __LOCAL_PILOT__: boolean;
 declare const __CARTFOLIO_VERSION__: string;
-type View = { paired: boolean; stores: { store: CartStore; available: boolean; enabled: boolean }[];
-  pairing: { code: string } | null; queued: number; notice?: string; error?: string };
+type View = { paired: boolean; stores: { store: CartStore; available: boolean; enabled: boolean; baseline?: boolean; attention?: boolean }[];
+  pairing: { code: string } | null; queued: number; discoveryEnabled: boolean; webAvailable: boolean; notice?: string; error?: string };
 const el = <T extends HTMLElement>(id: string) => document.getElementById(id)! as T;
 const status = el("status");
 const list = el("shops");
 let view: View;
 let working = false;
-let pendingStore: CartStore | null = null;
+let pendingStore: CartStore | "walmart" | "target" | null = null;
 
 el<HTMLAnchorElement>("dashboard").href = origin;
 el<HTMLAnchorElement>("privacy").href = origin + "/privacy";
@@ -27,6 +27,9 @@ function paint(next: View) {
   el("verify").hidden = !next.pairing;
   el("pair").hidden = !!next.pairing;
   el("pair-intro").hidden = !!next.pairing;
+  el("discovery-setting").hidden = demo || !next.webAvailable;
+  el("discovery-toggle").textContent = next.discoveryEnabled ? "Turn off" : "Turn on";
+  el("discovery-text").textContent = next.discoveryEnabled ? "Cartfolio asks on the store’s page." : "New-store prompts are off.";
   const code = el("code");
   code.dataset.code = next.pairing?.code ?? "";
   code.replaceChildren(...(next.pairing?.code ?? "").split("").map(char => {
@@ -42,8 +45,12 @@ function paint(next: View) {
     if (group) group.push(item);
     else brands.set(brand, [item]);
   }
-  const syncing = [...brands.values()].filter(items => items.some(item => item.available && item.enabled)).length;
-  el("summary").textContent = syncing + " of " + brands.size + " syncing";
+  const primaryGroups = demo ? [] : (["walmart", "target"] as const).map(retailer =>
+    next.stores.filter(item => retailerRegions(retailer).some(entry => catalogStoreId(entry) === item.store)));
+  const groups = [...brands.values(), ...primaryGroups];
+  const syncing = groups.filter(items => items.some(item => item.available && item.enabled)).length;
+  el("summary").textContent = syncing + " of " + groups.length + " enabled";
+  el<HTMLButtonElement>("sync-carts").disabled = !next.stores.some(item => item.available && item.enabled);
   el("summary").classList.toggle("on", syncing > 0);
   status.classList.remove("error");
   status.textContent = next.notice ?? (next.queued ? next.queued + (next.queued === 1 ? " change" : " changes") + " waiting to sync" : "");
@@ -64,7 +71,7 @@ function paint(next: View) {
     state.className = "state";
     state.id = "state-" + store;
     state.textContent = !available.length ? "Not available right now" : busy ? (enabled ? "Pausing…" : "Turning on…")
-      : enabled ? "Syncing your cart" : partial ? "Partially enabled" : "Paused";
+      : enabled ? syncLabel(available) : partial ? "Partially enabled" : "Paused";
     info.append(name, state);
     const toggle = document.createElement("button");
     toggle.type = "button";
@@ -88,7 +95,6 @@ function paint(next: View) {
         }
         let result = next;
         for (const source of targets) result = await send({ type: "consent", store: source.store, enabled: !enabled });
-        if (enabled && !demo) await chrome.permissions.remove({ origins });
         return result;
       }).finally(() => {
         if (pendingStore !== store) return;
@@ -100,12 +106,18 @@ function paint(next: View) {
     row.append(logoFor(store, retailer), info, toggle);
     return row;
   }));
+  paintPrimary(next);
   paintWeb(next);
   if (previous) document.querySelector<HTMLButtonElement>("button.switch[data-store='" + CSS.escape(previous) + "']")?.focus();
 }
 
 const groupNames: Record<WebGroup, string> = { "india-retail": "India · fashion, electronics & home",
-  "india-quick": "India · quick commerce & grocery", global: "Global" };
+  "india-quick": "India · quick commerce & grocery", global: "Global", regional: "More regional storefronts" };
+
+function syncLabel(entries: View["stores"]) {
+  if (entries.some(entry => entry.attention)) return "Open the cart to refresh";
+  return entries.some(entry => entry.baseline) ? "Syncing your cart" : "Waiting for the first cart read";
+}
 
 function logoFor(store: CartStore, label: string) {
   const source = storeLogo(store);
@@ -141,7 +153,7 @@ function webRow(store: WebStoreId, entry: View["stores"][number] | undefined) {
   state.className = "state";
   state.id = "state-" + store.replace(/[^a-z0-9-]/gi, "-");
   state.textContent = entry && !entry.available ? "Not available right now" : busy ? (enabled ? "Pausing…" : "Turning on…")
-    : enabled ? "Syncing your cart" : catalogEntry(store)?.needsLocation ? "Set your location on the site first" : entry ? "Paused" : "Off";
+    : enabled ? syncLabel([entry]) : catalogEntry(store)?.needsLocation ? "Set your location on the site first" : entry ? "Paused" : "Off";
   info.append(name, state);
   const toggle = document.createElement("button");
   toggle.type = "button";
@@ -168,9 +180,7 @@ async function setWebStore(store: WebStoreId, on: boolean, name: string) {
     if (on && !await chrome.permissions.request({ origins })) {
       throw new Error("Chrome access was declined. Turn the store on to try again.");
     }
-    const result = await send({ type: "consent", store, enabled: on, name });
-    if (!on) await chrome.permissions.remove({ origins }).catch(() => false);
-    return result;
+    return send({ type: "consent", store, enabled: on, name });
   }).finally(() => {
     if (pendingStore !== store) return;
     pendingStore = null;
@@ -178,9 +188,67 @@ async function setWebStore(store: WebStoreId, on: boolean, name: string) {
   });
 }
 
+function paintPrimary(next: View) {
+  const primary = el("primary-stores");
+  primary.hidden = demo;
+  for (const [id, name] of [["walmart", "Walmart"], ["target", "Target"]] as const) {
+    const stores = retailerRegions(id);
+    const sources = stores.map(entry => next.stores.find(store => store.store === catalogStoreId(entry)));
+    const available = sources.filter(source => source?.available);
+    const count = available.filter(source => source?.enabled).length;
+    const enabled = available.length > 0 && count === available.length;
+    const busy = pendingStore === id;
+    const toggle = el<HTMLButtonElement>(id + "-switch");
+    toggle.setAttribute("aria-checked", String(enabled));
+    toggle.disabled = !available.length || busy;
+    if (busy) toggle.setAttribute("aria-busy", "true");
+    else toggle.removeAttribute("aria-busy");
+    toggle.onclick = () => {
+      if (working) return;
+      pendingStore = id;
+      paint(view);
+      void act(async () => {
+        const origins = [...new Set(available.flatMap(source => source ? patterns(source.store) : []))];
+        if (!enabled && !await chrome.permissions.request({ origins })) {
+          throw new Error("Chrome access was declined.");
+        }
+        return send({ type: "retailer-consent", retailer: id, enabled: !enabled });
+      }).finally(() => {
+        pendingStore = null;
+        const error = status.classList.contains("error") ? status.textContent : null;
+        paint(view);
+        if (error) {
+          status.classList.add("error");
+          status.textContent = error;
+        }
+        toggle.focus();
+      });
+    };
+    const group = el(id + "-regions");
+    group.replaceChildren(...stores.map(entry => {
+      const row = document.createElement("li");
+      const label = document.createElement("span");
+      label.textContent = entry.name;
+      const link = document.createElement("a");
+      link.className = "cart-link";
+      link.href = entry.cart;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = "Open cart";
+      link.setAttribute("aria-label", "Open " + entry.name + " cart");
+      row.append(label, link);
+      return row;
+    }));
+    group.setAttribute("aria-label", name + " storefronts");
+    el(id + "-status").textContent = busy ? enabled ? "Pausing…" : "Turning on…" :
+      enabled ? "All regions on" : count ? "Some regions on" : available.length ? "Paused" : "Unavailable";
+  }
+}
+
 function paintWeb(next: View) {
   const known = new Map(next.stores.filter(item => isWebStore(item.store)).map(item => [item.store as WebStoreId, item]));
-  const mine = [...known.keys()].filter(store => !catalogEntry(store)).sort((a, b) => retailerName(a).localeCompare(retailerName(b)));
+  const featured = new Set(allWebStorefronts.map(catalogStoreId));
+  const mine = [...known.keys()].filter(store => !featured.has(store)).sort((a, b) => retailerName(a).localeCompare(retailerName(b)));
   const mineList = el("web-mine");
   mineList.hidden = el("mine-title").hidden = !mine.length;
   mineList.replaceChildren(...mine.map(store => webRow(store, known.get(store))));
@@ -191,59 +259,16 @@ function paintWeb(next: View) {
     label.className = "group-label";
     label.textContent = groupNames[group];
     rows.push(label);
-    for (const entry of webCatalog.filter(item => item.group === group)) {
-      const store = ("web:" + entry.domain) as WebStoreId;
-      rows.push(webRow(store, known.get(store)));
+    for (const entry of allWebStorefronts.filter(item => item.group === group && !item.primary)) {
+      const store = catalogStoreId(entry);
+      rows.push(webRow(store, known.get(store) ?? { store, available: false, enabled: false }));
     }
   }
   popular.replaceChildren(...rows);
-  const on = webCatalog.filter(entry => known.get(("web:" + entry.domain) as WebStoreId)?.enabled).length;
-  el("popular-count").textContent = on ? on + " on" : String(webCatalog.length);
-  void paintTrack(next, known);
-}
-
-type SiteInfo = { name: string | null; shop: boolean };
-let currentSite: { store: WebStoreId; info: SiteInfo } | null | undefined;
-
-/** Offers "Track this store" on the site in the active tab when Cartfolio doesn't track it yet. */
-async function paintTrack(next: View, known: Map<WebStoreId, View["stores"][number]>) {
-  const card = el("track");
-  if (currentSite === undefined) {
-    currentSite = null;
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }).catch(() => []);
-    const store = tab?.url ? webStore(tab.url) : undefined;
-    if (store && tab.id !== undefined) {
-      // activeTab lets the popup read this one page's name and whether it sells products, nothing else.
-      const [result] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => {
-        const meta = (name: string) => document.querySelector(`meta[property='${name}'], meta[name='${name}']`)?.getAttribute("content");
-        const shop = !!document.querySelector("script[type='application/ld+json']")?.textContent?.match(/"@type"\s*:\s*"(?:Product|Offer|Store)"/)
-          || !!meta("product:price:amount") || meta("og:type") === "product"
-          || [...document.querySelectorAll("button, [role=button], input[type=submit]")].some(node =>
-            /add to (?:cart|bag|basket|trolley)|^add$/i.test((node.getAttribute("aria-label") ?? (node as HTMLElement).innerText ?? "").trim()))
-          || !!document.querySelector("a[href*='/cart'], a[href*='/bag'], a[href*='/basket']");
-        return { name: meta("og:site_name") ?? meta("application-name") ?? document.title, shop };
-      } }).catch(() => []);
-      const info = (result?.result as SiteInfo | undefined) ?? { name: null, shop: false };
-      currentSite = { store, info };
-    }
-  }
-  const site = currentSite;
-  const entry = site ? known.get(site.store) : undefined;
-  if (!site || !next.paired || (entry?.enabled && entry.available)) { card.hidden = true; return; }
-  card.hidden = false;
-  const name = catalogEntry(site.store)?.name ?? (site.info.name ? cleanName(site.info.name, site.store) : retailerName(site.store));
-  el("track-name").textContent = name;
-  el("track-hint").textContent = entry ? "Paused. Turn it back on to sync this cart." : site.info.shop
-    ? "Sync this store's cart to Cartfolio." : "This doesn't look like a shop, but you can still try.";
-  el("track-logo").replaceWith(Object.assign(logoFor(site.store, name), { id: "track-logo" }));
-  const button = el<HTMLButtonElement>("track-button");
-  button.disabled = pendingStore === site.store;
-  button.onclick = () => void setWebStore(site.store, true, name);
-}
-
-function cleanName(title: string, store: WebStoreId) {
-  const parts = title.split(/\s[|–—-]\s|\s:\s/).map(part => part.trim()).filter(Boolean).sort((a, b) => a.length - b.length);
-  return parts[0] && parts[0].length <= 40 ? parts[0] : retailerName(store);
+  const popularStores = allWebStorefronts.filter(entry => !entry.primary);
+  const on = popularStores.filter(entry => known.get(catalogStoreId(entry))?.enabled).length;
+  el("popular-count").textContent = on ? on + " on" : String(popularStores.length);
+  el("popular-wrap").hidden = demo;
 }
 
 async function send(message: object) {
@@ -267,8 +292,19 @@ async function act(fn: () => Promise<View>, silent = false) {
   }
 }
 el("pair").addEventListener("click", () => void act(() => send({ type: "pair" })));
+el("discovery-toggle").addEventListener("click", () => void act(async () => {
+  const enabled = !view.discoveryEnabled;
+  if (enabled && !await chrome.permissions.request({ origins: [discoveryOrigin] })) {
+    throw new Error("Chrome site access is required to show new-store prompts.");
+  }
+  return send({ type: "discovery-setting", enabled });
+}));
 el("open").addEventListener("click", () => void act(() => send({ type: "openPairing" })));
 el("check").addEventListener("click", () => void act(() => send({ type: "refresh" })));
+el("sync-carts").addEventListener("click", () => void act(async () => {
+  const result = await send({ type: "sync-carts" });
+  return result.notice ? result : { ...result, notice: "Cart reads requested. Check your dashboard for updates." };
+}));
 el("copy").addEventListener("click", async () => {
   const button = el<HTMLButtonElement>("copy");
   try {
@@ -280,7 +316,7 @@ el("copy").addEventListener("click", async () => {
   setTimeout(() => { button.textContent = "Copy"; }, 1600);
 });
 // Unpacked popup assets can update on disk before Chrome reloads the manifest.
-// Upgrade the installed demo in place and leave Amazon access to its normal prompt.
+// Upgrade the installed demo in place.
 if (__LOCAL_PILOT__ && chrome.runtime.getManifest().version !== __CARTFOLIO_VERSION__) {
   status.textContent = "Updating Cartfolio…";
   chrome.runtime.reload();

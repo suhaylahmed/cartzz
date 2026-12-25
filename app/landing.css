@@ -102,6 +102,28 @@
   color: var(--ink-soft); font-size: .875rem; font-weight: 500; }
 .lp-checks li { display: flex; align-items: center; gap: 6px; }
 .lp-checks svg { color: var(--green-ink); }
+.admin-login { display: grid; gap: 10px; width: min(100%, 360px); margin: 28px auto 0; text-align: left; }
+.lp-hero-copy .admin-login { margin-inline: auto; }
+.admin-login-kicker { margin: 0; font-size: .75rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--blue-ink); }
+.admin-login-note { margin: 0; color: var(--subtle); font-size: .8125rem; font-weight: 500; line-height: 1.45; }
+.admin-login label { display: grid; gap: 6px; font-size: .875rem; font-weight: 600; }
+.admin-login input { min-height: 48px; padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: 12px;
+  background: #fff; text-transform: none; letter-spacing: 0; font-weight: 500; font-size: 1rem; }
+.admin-login input:focus-visible { outline: none; border-color: var(--blue); box-shadow: 0 0 0 3px #066dff26; }
+.admin-login .button { min-height: 48px; justify-content: center; }
+.google-button { min-height: 56px; padding-inline: 24px; gap: 12px; border: 1px solid #747775; border-radius: 14px;
+  background: #fff; color: #1f1f1f; font-size: 1rem; box-shadow: var(--shadow-xs); }
+.google-button:hover:not(:disabled) { background: #f8faff; box-shadow: var(--shadow-sm); }
+.google-button svg { flex: none; }
+.welcome-copy > .google-button { width: min(100%, 340px); min-height: 52px; border-radius: 12px; }
+.admin-more { margin-top: 20px; }
+.admin-more summary { display: inline-flex; align-items: center; min-height: 44px; padding-inline: 8px; border-radius: 10px;
+  color: var(--subtle); font-size: .875rem; font-weight: 600; cursor: pointer; list-style: none; }
+.admin-more summary::-webkit-details-marker { display: none; }
+.admin-more summary:hover { color: var(--ink); text-decoration: underline; }
+.admin-more .admin-login { margin-top: 8px; }
+.welcome-copy .admin-more summary { padding-inline: 0; }
+.welcome-copy .admin-more .admin-login { margin-inline: 0; }
 
 /* Floating product cards */
 .lp-float { position: absolute; z-index: 1; display: grid; width: 210px; overflow: hidden; border: 1px solid #ffffffcc;
@@ -582,7 +604,7 @@
   .lp-hero h1 { margin-top: 22px; }
   .lp-underline { white-space: normal; }
   .lp-cta-row { flex-direction: column; margin-top: 28px; }
-  .lp-cta, .lp-cta-alt { width: 100%; }
+  .lp-cta, .lp-cta-alt, .google-button { width: 100%; }
   .lp-checks { gap: 8px 16px; font-size: .8125rem; }
   .lp-browser { border-radius: 14px; box-shadow: 0 1px 2px #0f1a2a14, 0 20px 50px -20px #0f1a2a4d; }
   .lp-browser-bar span { padding-inline: 20px; }

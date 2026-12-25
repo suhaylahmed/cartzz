@@ -10,8 +10,8 @@
     },
     {
       "name": "shopping-agent",
-      "runtimeExecutable": ".venv/Scripts/python.exe",
-      "runtimeArgs": ["-X", "utf8", "-m", "uvicorn", "shopping_agent.service:app", "--host", "127.0.0.1", "--port", "8090"],
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["scripts/agent.mjs"],
       "port": 8090,
       "url": "http://127.0.0.1:8090"
     }

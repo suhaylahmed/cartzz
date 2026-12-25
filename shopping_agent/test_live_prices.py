@@ -65,18 +65,17 @@ class GeminiAccessTests(unittest.IsolatedAsyncioTestCase):
                     await Gemini(client).plan("Example keyboard")
         self.assertEqual(len(requests), 1)
 
-    async def test_search_quota_is_reported_without_retries(self):
+    async def test_gemini_uses_brave_for_discovery_and_handles_quota(self):
         requests = []
         def reject(request):
-            requests.append(json.loads(request.content))
-            return httpx.Response(429, json={"error": {"status": "RESOURCE_EXHAUSTED"}})
+            requests.append(request.url.host)
+            return httpx.Response(429)
 
-        with patch.dict("os.environ", {"GEMINI_MODEL": "gemini-3.8-flash"}):
+        with patch.dict("os.environ", {"BRAVE_SEARCH_API_KEY": "test"}):
             async with httpx.AsyncClient(transport=httpx.MockTransport(reject)) as client:
-                with self.assertRaisesRegex(GeminiAccessError, "Check billing and the Google Search quota"):
+                with self.assertRaisesRegex(Stop, "Search source unavailable"):
                     await Gemini(client).find_listings("Example keyboard")
-        self.assertEqual(len(requests), 1)
-        self.assertEqual(requests[0]["generationConfig"]["thinkingConfig"], {"thinkingLevel": "low"})
+        self.assertEqual(requests, ["api.search.brave.com"])
 
 
 class ProductPageTests(unittest.IsolatedAsyncioTestCase):
@@ -107,11 +106,15 @@ class ProductPageTests(unittest.IsolatedAsyncioTestCase):
             while pending := [task for task in run.tasks if not task.done()]:
                 await asyncio.gather(*pending)
         self.assertEqual(visited[:2], [old_product, self.direct])
-        url, evidence, via, _ = run.extract_queue.get_nowait()
-        offer, _ = verified_offer(row(), evidence, url, via, "")
-        self.assertEqual(offer["url"], self.direct)
+        # Pages finish concurrently. Check the matched URL rather than completion order.
+        pages = {}
         while not run.extract_queue.empty():
-            self.assertNotEqual(run.extract_queue.get_nowait()[0], self.catalog)
+            url, evidence, via, _ = run.extract_queue.get_nowait()
+            pages[url] = (evidence, via)
+        self.assertNotIn(self.catalog, pages)
+        evidence, via = pages[self.direct]
+        offer, _ = verified_offer(row(), evidence, self.direct, via, "")
+        self.assertEqual(offer["url"], self.direct)
 
     def test_catalog_cannot_verify_a_product_even_if_the_tile_has_an_exact_price(self):
         evidence = page_evidence(FakePage(self.shop), self.catalog, ITEM)
@@ -127,6 +130,10 @@ class ProductPageTests(unittest.IsolatedAsyncioTestCase):
     def test_listings_must_confirm_the_price_and_currency_of_the_market(self):
         for currency, amount, display, host in [
             ("USD", 1_299.95, "US $1,299.95", "ebay.com"),
+            ("CAD", 1_299.95, "$1,299.95", "amazon.ca"),
+            ("GBP", 1_299.95, "£1,299.95", "amazon.co.uk"),
+            ("EUR", 1_299.95, "1.299,95 €", "amazon.de"),
+            ("AED", 1_299.95, "AED 1,299.95", "amazon.ae"),
             ("RUB", 9_999.5, "9\u202f999,50 ₽", "ozon.ru"),
         ]:
             with self.subTest(currency=currency):
@@ -142,6 +149,10 @@ class ProductPageTests(unittest.IsolatedAsyncioTestCase):
         wrong = page_evidence(page("<p>CA $99.99</p>"), "https://amazon.com/dp/B00P43PCI8", ITEM)
         self.assertIsNone(verified_offer(row(price_inr=99.99, price_text="CA $99.99"), wrong,
                                         "https://amazon.com/dp/B00P43PCI8", "http", "", currency="USD")[0])
+        canadian_url = "https://amazon.ca/dp/B00P43PCI8"
+        wrong = page_evidence(page("<p>US $99.99</p>"), canadian_url, ITEM | {"currency": "CAD"})
+        self.assertIsNone(verified_offer(row(price_inr=99.99, price_text="US $99.99"), wrong,
+                                        canadian_url, "http", "", currency="CAD")[0])
 
     def test_opaque_product_links_work_across_categories(self):
         for title, url in [
@@ -505,7 +516,7 @@ class LivePriceTests(unittest.TestCase):
         phone = clean_plan({"brand": "Samsung", "model": "Galaxy S25", "kind": "model", "product_type": "smartphone",
                             "color": "Navy", "storage": "256 GB", "similar_query": "",
                             "exact_query": "Samsung Galaxy S25 256 GB Navy"}, "Samsung Galaxy S25 (Navy, 256 GB)")
-        self.assertEqual((phone["kind"], phone["similar_query"]), ("model", "Samsung Galaxy S25"))
+        self.assertEqual((phone["kind"], phone["similar_query"]), ("model", "smartphone"))  # Similar shops by kind, not by the cart's model.
 
     def test_detects_challenge_pages(self):
         blocked = page_evidence(FakePage("<html><body><h1>Robot Check</h1><p>Enter the characters</p></body></html>"),
@@ -554,7 +565,7 @@ class DealAndEfficiencyTests(unittest.IsolatedAsyncioTestCase):
         provider = SimpleNamespace(plan=AsyncMock(return_value=plan))
         for mode in ("exact", "similar", "used"):
             planned = await LiveRun(ITEM, mode).plan_queries(provider)
-            self.assertIn("Acme Phone X", planned["query"])
+            self.assertIn("smartphone" if mode == "similar" else "Acme Phone X", planned["query"])
         self.assertEqual(provider.plan.await_count, 1)
 
     async def run_agent(self, fresh=False, status=200):
