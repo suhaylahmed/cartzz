@@ -30,6 +30,11 @@ CASES = {
     "runners": ("similar", {"store": "amazon-uk", "name": "adidas Men's Runfalcon 5 Running Shoes, Core Black/Cloud White, 9 UK", "variant": None, "quantity": 1, "pricePaise": 4500}),
     "chair": ("similar", {"store": "amazon", "name": "Green Soul Jupiter Superb High Back Mesh Ergonomic Office Chair (Black)", "variant": None, "quantity": 1, "pricePaise": 1299000}),
     "foundation": ("exact", {"store": "nykaa", "name": "Maybelline New York Fit Me Matte + Poreless Liquid Foundation", "variant": "128 Warm Nude, 30 ml", "quantity": 1, "pricePaise": 59900}),
+    "earbuds-us": ("similar", {"store": "amazon-us", "name": "Anker Soundcore P40i Wireless Earbuds, Adaptive Noise Cancelling, Bluetooth 5.3, Black", "variant": None, "quantity": 1, "pricePaise": 5999}),
+    "monitor-ca": ("similar", {"store": "amazon-ca", "name": "Samsung 27 inch Odyssey G3 FHD 180Hz Gaming Monitor, 1ms, Black", "variant": None, "quantity": 1, "pricePaise": 22999}),
+    "headphones-ca": ("exact", {"store": "web:bestbuy.ca", "priceCurrency": "CAD", "market": {"name": "Canada", "country": "CA"}, "url": "https://www.bestbuy.ca/en-ca/product/sony-wh-1000xm5-over-ear-noise-cancelling-bluetooth-headphones-black/16162187", "name": "Sony WH-1000XM5 Wireless Headphones", "variant": "Black", "quantity": 1, "pricePaise": 44999}),
+    "headphones-in": ("exact", {"store": "amazon", "name": "Sony WH-CH520 Wireless On-Ear Bluetooth Headphones with Mic, Black", "variant": None, "quantity": 1, "pricePaise": 449000}),
+    "mascara-us": ("similar", {"store": "amazon-us", "name": "Maybelline Lash Sensational Sky High Washable Mascara, Very Black", "variant": None, "quantity": 1, "pricePaise": 1099}),
     "iphone": ("used", {"store": "flipkart", "name": "Apple iPhone 13 (Midnight, 128 GB)", "variant": None, "quantity": 1, "pricePaise": 4599900}),
 }
 
@@ -47,7 +52,7 @@ async def search(name, slots):
     good = [o for o in offers if o["match"] == "confirmed" and o["stock"] == "in_stock"]
     cheapest = min(good, key=lambda o: o["pricePaise"], default=None)
     print(f"{'ok  ' if len(good) > 1 else 'FAIL'} {name:14}{mode:8} {len(good):2} buyable of {len(offers):2} listed, "
-          f"{len({o['host'] for o in good})} stores, {end.get('durationMs', 0) / 1000:.0f}s"
+          f"{len({o['host'] for o in good})} stores ({', '.join(sorted({o['host'] for o in good}))}), {end.get('durationMs', 0) / 1000:.0f}s"
           + (f" | {cheapest['pricePaise'] / 100:,.2f} {cheapest['title'][:60]}" if cheapest else f" | {end.get('message') or ''}"), flush=True)
     return len(good) > 1
 

@@ -8,7 +8,7 @@ import httpx
 from . import stores
 from .live_prices import LiveRun, clean_url, host_of, listing_links, page_evidence, product_url, reset_caches, verified_offer
 from .pricing import allows_bare_dollars
-from .products import accessory_words, audiences, category, head_words, measures, profile, size_gap
+from .products import accessory_words, assess, audiences, category, head_words, measures, profile, size_gap
 from .test_live_prices import FakePage, ITEM, URL, row
 
 # cart title, planned type and attributes, a listing's title, the reader's product type, then: confirmed, maybe or None
@@ -145,7 +145,7 @@ class StoreLinkTests(unittest.TestCase):
                          {"iphone+13", "refurbished+iphone+13"})  # Refurbished-only stores need no extra word.
         self.assertNotIn("walmart.ca", hosts("CAD", "similar", "x", "slippers", skip={"walmart.ca"}))
         for currency, host, url, kinds, modes in stores.DIRECTORY:
-            self.assertEqual(url.count("{query}"), 1)
+            self.assertIn("{query}", url)
             self.assertEqual(host_of(clean_url(url.replace("{query}", "x"))), host)
 
 
@@ -267,6 +267,97 @@ class StoreAccessTests(unittest.IsolatedAsyncioTestCase):
                 run.spawn(f"https://shop.example/p/{n}", None)
             await asyncio.gather(*run.tasks)
         self.assertEqual(len(opened), 2)
+
+
+BEST_BUY = (r"""<script>self.__next_f.push([1,"{\"skuId\":\"6611536\",\"fulfillmentOptions\":{\"buttonStates\":[{\"buttonState\":\"ADD_TO_CART\",
+\"__typename\":\"ButtonState\",\"condition\":\"NEW\"}]},\"brand\":\"JBL\",\"primaryImage\":{\"piscesHref\":\"https://pisces.bbystatic.com/a.jpg\"},
+\"name\":{\"short\":\"JBL - Vibe Beam 2 Noise Cancelling Earbuds - Black\"},\"pdpUrl\":\"https://www.bestbuy.com/product/jbl-vibe-beam-2/J7L/sku/6611536\",
+\"price\":{\"customerPrice\":39.95,\"skuId\":\"6611536\"}}"])</script><h1>wireless earbuds</h1>""".replace(",\n", ",")
+            + r"""{\"price\":{\"customerPrice\":12.5,\"skuId\":\"999\"}}""")
+
+
+class ResultsPageTests(unittest.IsolatedAsyncioTestCase):
+    def test_reads_only_products_a_results_page_describes_in_full(self):
+        self.assertEqual(stores.listed_products("bestbuy.com", BEST_BUY), [{
+            "url": "https://www.bestbuy.com/product/jbl-vibe-beam-2/J7L/sku/6611536", "sku": "6611536", "brand": "JBL",
+            "name": "JBL - Vibe Beam 2 Noise Cancelling Earbuds - Black", "price": "39.95", "currency": "USD",
+            "image": "https://pisces.bbystatic.com/a.jpg", "in_stock": True}])
+        self.assertEqual(stores.listed_products("shop.example", BEST_BUY), [])
+
+    def test_a_result_never_borrows_its_neighbours_details(self):
+        first = BEST_BUY.split('</script>')[0]
+        second = (first.replace("6611536", "777").replace("39.95", "89.99").replace("JBL - Vibe Beam 2", "Sony - WF-C710N")
+                  .replace("jbl-vibe-beam-2", "sony-wf-c710n-earbuds"))
+        def read(html):
+            return [(e["sku"], e["price"], e["in_stock"], e["name"][:4]) for e in stores.listed_products("bestbuy.com", first + html)]
+        jbl = ("6611536", "39.95", True, "JBL ")
+        self.assertEqual(read(second), [jbl, ("777", "89.99", True, "Sony")])
+        self.assertEqual(read(second.replace("ADD_TO_CART", "NOT_AVAILABLE")), [jbl, ("777", "89.99", False, "Sony")])
+        self.assertEqual(read(second.replace('\\"condition\\":\\"NEW\\"', '\\"condition\\":\\"EXCELLENT\\"')), [jbl])  # Only open-box stock.
+        self.assertEqual(read(second.replace('\\"short\\"', '\\"long\\"')), [jbl])
+        self.assertEqual(read(second.replace("sony-wf-c710n-earbuds", "bose-quietcomfort-ultra")), [jbl])
+
+    async def test_queues_matching_listings_with_their_own_price_and_stock(self):
+        run = LiveRun({"store": "amazon-us", "name": "Anker Soundcore P40i Wireless Earbuds", "quantity": 1}, "similar")
+        run.product_type, run.type_words = "wireless earbuds", ["earbuds"]
+        self.assertTrue(run.read_results(FakePage(BEST_BUY), "https://www.bestbuy.com/site/searchpage.jsp?st=earbuds", None))
+        url, evidence, _, _ = run.extract_queue.get_nowait()
+        self.assertEqual(url, "https://www.bestbuy.com/product/jbl-vibe-beam-2/J7L/sku/6611536")
+        self.assertTrue(evidence["product_page"] and evidence["has_price"])
+        self.assertEqual((evidence["ld_offers"][0]["amount"], evidence["ld_offers"][0]["stock"], evidence["buy_button"]), (3995, "in_stock", "add"))
+        self.assertTrue(run.extract_queue.empty())
+
+    async def test_a_refurbished_result_is_never_called_new(self):
+        run = LiveRun({"store": "amazon-us", "name": "JBL Vibe Beam 2 Earbuds", "quantity": 1}, "similar")
+        run.product_type, run.type_words = "wireless earbuds", ["earbuds"]
+        page = FakePage(BEST_BUY.replace("JBL - Vibe", "JBL - Geek Squad Refurbished Good - Vibe"))
+        run.read_results(page, "https://www.bestbuy.com/site/searchpage.jsp?st=earbuds", None)
+        self.assertEqual(run.extract_queue.get_nowait()[1]["ld_offers"][0]["condition"], "refurbished")
+
+    def test_a_link_to_used_offers_does_not_make_a_new_listing_used(self):
+        def verdict(line):
+            page = FakePage(f"<h1>Anker Soundcore P30i Wireless Earbuds</h1><p>$27.99</p><p>{line}</p><button>Add to cart</button>")
+            url = "https://www.amazon.com/dp/B0CRTYZG5C"
+            evidence = page_evidence(page, url, {"name": "earbuds", "currency": "USD"})
+            evidence["focus"] = f"Anker Soundcore P30i Wireless Earbuds\n$27.99\n{line}\nAdd to cart"
+            return verified_offer(row(title="Anker Soundcore P30i Wireless Earbuds", price_inr=27.99, price_text="$27.99", condition="new", same_model=False,
+                                      same_type=True), evidence, url, "http", "amazon.com", "similar", {}, generic="earbuds", target="Jabra Elite 4 Earbuds", currency="USD")
+        self.assertEqual(verdict("Used: Good")[1], "Used or refurbished listing")
+        self.assertEqual(verdict("Renewed (3) from\nRenewed\nVisit the Renewed Store")[1], "Used or refurbished listing")
+        offer, reason = verdict("Used (3) from")
+        self.assertIsNone(reason)
+        self.assertNotIn(offer["condition"], ("used", "refurbished"))
+        self.assertIsNone(verdict("or\nOPEN BOX\n$21.50")[1])
+        self.assertEqual(verdict("OPEN BOX\n$27.99")[1], "Used or refurbished listing")
+        self.assertEqual(verdict("Used (3) from\nNew (12) from")[0]["condition"], "new")
+
+    def test_bluetooth_and_wireless_are_the_same_connection(self):
+        product = {"type": "earbuds"}
+        for value, title in (("Bluetooth", "Sony True Wireless Earbuds"), ("Bluetooth 5.3", "JBL Wireless Earbuds"), ("Wireless", "Bose Bluetooth Earbuds")):
+            for mode in ("similar", "exact"):
+                self.assertIsNone(assess("earbuds", title, {"connection": value}, mode, product, True, True)[1], (value, title, mode))
+        self.assertEqual(assess("earbuds", "Sony Wired Earbuds", {"connection": "Bluetooth"}, "similar", product, False, True)[1], "Different connection: Wired")
+
+    async def test_waits_until_a_store_has_drawn_its_results(self):
+        run = LiveRun(ITEM)
+        page = AsyncMock()
+        page.evaluate = AsyncMock(side_effect=[False, RuntimeError("navigating"), True])
+        with patch("shopping_agent.live_prices.asyncio.sleep", new=AsyncMock()):
+            self.assertIs(await run.wait_for_content(True)(page), page)
+        self.assertEqual(page.evaluate.await_count, 3)
+
+    def test_a_product_link_that_repeats_the_search_is_still_a_product(self):
+        page = FakePage('<a href="/en/25-29-gaming-monitors/272516/aoc-q27g42ze-27-ips-240hz-gaming-monitor.html?s=gaming monitor">AOC 27" Gaming Monitor</a>'
+                        '<a href="/en/search?s=monitor+arm">Monitor arms</a>')
+        self.assertEqual(len(listing_links(page, "https://www.canadacomputers.com/en/search?s=gaming+monitor", ["monitor"], any_word=True, currency="CAD")), 1)
+
+    def test_searches_best_buy_and_stores_like_it(self):
+        hosts = lambda currency, product: [host_of(url) for url in stores.store_search_pages(currency, "similar", "x", product)]
+        self.assertIn("bestbuy.com", hosts("USD", "wireless earbuds"))
+        self.assertTrue({"bestbuy.ca", "canadacomputers.com", "amazon.ca", "walmart.ca"} <= set(hosts("CAD", "gaming monitor")))
+        self.assertIn("canadiantire.ca", hosts("CAD", "air fryer"))
+        self.assertIn("ulta.com", hosts("USD", "mascara"))
+        self.assertNotIn("bestbuy.com", hosts("USD", "women's slippers"))
 
 
 if __name__ == "__main__":

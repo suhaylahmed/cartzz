@@ -568,7 +568,11 @@ class DealAndEfficiencyTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Nykaa", store_hints("liquid foundation"))
         self.assertIn("Pepperfry", store_hints("Milton Thermosteel Flip Lid Flask, 1000 ml"))
         self.assertIn("Myntra", store_hints("gym duffel bag"))
-        self.assertEqual(store_hints("wireless earbuds", "USD"), "")
+        self.assertIn("Best Buy", store_hints("wireless earbuds", "USD"))
+        self.assertIn("Best Buy Canada", store_hints("gaming monitor", "CAD"))
+        self.assertIn("SoftMoc", store_hints("slippers", "CAD"))
+        self.assertIn("Currys", store_hints("wireless earbuds", "GBP"))
+        self.assertEqual(store_hints("wireless earbuds", "AED"), "")
         self.assertEqual(store_hints("garden hose"), "")
 
     async def test_the_same_title_is_planned_once(self):

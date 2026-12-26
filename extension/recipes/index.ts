@@ -1,4 +1,5 @@
 import { webDomain, type Recipe, type WebStoreId } from "../../lib/web-stores";
+import { adidas, bestBuyCanada, bestBuyUs, sephoraAsiaPacific, sephoraEurope, sephoraLatinAmerica, sephoraNorthAmerica, sephoraUk } from "./retail";
 
 // Selectors taken from the stores' live guest carts (December 2026). AliExpress draws product photos as CSS
 // backgrounds and loads long carts as the shopper scrolls, so its "Cart (3)" title must agree with the rows read.
@@ -16,6 +17,12 @@ const aliexpress: Recipe = {
 
 /** Recipes shipped with the extension, keyed by registrable domain and shared by all of a store's countries. */
 const recipes: Record<string, Recipe> = {
+  "bestbuy.com": bestBuyUs,
+  "bestbuy.ca": bestBuyCanada,
+  "sephora.com": sephoraNorthAmerica,
+  "sephora.co.uk": sephoraUk,
+  "sephora.com.br": sephoraLatinAmerica,
+  "sephora.com.mx": sephoraLatinAmerica,
   "aliexpress.com": aliexpress,
   "aliexpress.us": aliexpress,
   "etsy.com": {
@@ -47,6 +54,14 @@ const recipes: Record<string, Recipe> = {
   }
 };
 
+/** Recipes shared by the many national domains of one retailer. */
+const families: [RegExp, Recipe][] = [
+  [/^adidas\./, adidas],
+  [/^sephora\.(?:com\.au|nz|sg|my|co\.th|co\.id|ph|hk)$/, sephoraAsiaPacific],
+  [/^sephora\.(?:[a-z]{2}|com\.tr)$/, sephoraEurope]
+];
+
 export function bundledRecipe(store: WebStoreId): Recipe | null {
-  return recipes[webDomain(store)] ?? null;
+  const domain = webDomain(store);
+  return recipes[domain] ?? families.find(([pattern]) => pattern.test(domain))?.[1] ?? null;
 }

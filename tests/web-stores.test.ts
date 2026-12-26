@@ -4,7 +4,7 @@ import { access } from "node:fs/promises";
 import { test } from "node:test";
 import { amazonStoreIds, cartStore, observationSchema, productImageUrl, productUrl, retailerName, storeCurrency, storeIds, storeLogo, storeLogoForUrl, type Observation, type CartStore } from "../lib/cart";
 import { cartTotals, formatMoney } from "../lib/money";
-import { allWebStorefronts, catalogStoreId, cleanStoreName, isWebStore, marketCurrency, maxWebStores, minorDigits, recipeSchema, registrableDomain, webCartUrl, webImageUrl, webProductUrl, webStoreFor } from "../lib/web-stores";
+import { allWebStorefronts, catalogStoreId, cleanStoreName, isWebStore, marketCurrency, maxWebStores, minorDigits, recipeSchema, registrableDomain, regionalRetailerNames, regionalRetailers, retailerRegions, webCartUrl, webImageUrl, webProductUrl, webStoreFor } from "../lib/web-stores";
 import { amounts, isAddLabel, moneyIn, parseMoney, parseNumber } from "../extension/generic/dom";
 import { emptyCart } from "../extension/generic/heuristic";
 import { mapPlatformCart } from "../extension/generic/platforms";
@@ -142,6 +142,55 @@ test("bundles one cart recipe for every country of a store", () => {
   assert.equal(webStoreFor("https://cart.ebay.co.uk/"), "web:ebay.co.uk");
   const photo = "https://ae-pic-a1.aliexpress-media.com/kf/S7dd8.png_220x220.png_.avif";
   assert.equal(webImageUrl(photo, "aliexpress.com"), photo);
+});
+
+test("connects Best Buy, Adidas and Sephora in every country they sell in", async () => {
+  Object.assign(globalThis, { __APP_ORIGIN__: "https://cartzz.example", __DEMO__: false });
+  const { cartReaderStore, storeFor } = await import("../extension/config");
+  assert.deepEqual(retailerRegions("bestbuy").map(catalogStoreId), ["web:bestbuy.com", "web:bestbuy.ca"]);
+  assert.ok(retailerRegions("adidas").length >= 49);
+  assert.ok(retailerRegions("sephora").length >= 32);
+  for (const retailer of regionalRetailers) {
+    assert.ok(regionalRetailerNames[retailer]);
+    const names = retailerRegions(retailer).map(entry => entry.name);
+    assert.equal(new Set(names).size, names.length, retailer + " region names are distinct");
+  }
+  for (const entry of [...retailerRegions("bestbuy"), ...retailerRegions("adidas"), ...retailerRegions("sephora")]) {
+    const store = catalogStoreId(entry);
+    assert.equal(marketCurrency(entry.market ?? entry.domain.split(".").at(-1)!) ?? entry.currency, entry.currency, store);
+    if (entry.domain !== "sephora.me" && entry.domain !== "sephora.in") assert.ok(recipeSchema.safeParse(bundledRecipe(store)).success, store);
+  }
+  assert.equal(storeFor("https://www.adidas.co.in/cart"), "adidas", "India keeps its own reader");
+  assert.equal(cartReaderStore("https://www.bestbuy.ca/fr-ca/panier"), "web:bestbuy.ca");
+  assert.equal(cartReaderStore("https://www.adidas.ca/fr/cart"), "web:adidas.ca");
+  assert.equal(cartReaderStore("https://www.sephora.ch/de/warenkorb"), "web:sephora.ch");
+  assert.equal(webStoreFor("https://www.sephora.com/ca/en/product/blush-P1"), "web:sephora.com", "Canada shares the US basket");
+  assert.equal(cartReaderStore("https://www.sephora.me/sa-ar/basket"), "web:sephora.me~sa");
+  assert.equal(webStoreFor("https://www.sephora.me/ae-en/basket"), "web:sephora.me");
+  assert.equal(storeCurrency("web:sephora.me~kw"), "KWD");
+  assert.notEqual(bundledRecipe("web:sephora.com.au"), bundledRecipe("web:sephora.fr"));
+  for (const [url, domain] of [["https://assets.adidas.com/images/w_280/samba.jpg", "adidas.de"], ["https://multimedia.bbycastatic.ca/multimedia/a.jpg", "bestbuy.ca"],
+    ["https://media.sephora.eu/content/a.jpg", "sephora.fr"]]) assert.ok(webImageUrl(url, domain), url);
+});
+
+test("reads a price the way every connected storefront writes it", () => {
+  const written: Record<string, [string, number]> = {
+    USD: ["$1,299.99", 129999], CAD: ["$1,299.99", 129999], GBP: ["£95.00", 9500], EUR: ["1.299,95 €", 129995], MXN: ["$2,599", 259900],
+    BRL: ["R$ 1.299,90", 129990], ARS: ["$ 159.999", 15999900], CLP: ["$ 59.990", 59990], COP: ["$ 399.950", 39995000], PEN: ["S/ 399.90", 39990],
+    CHF: ["CHF 120.00", 12000], PLN: ["1 299,00 zł", 129900], CZK: ["2 799 Kč", 279900], HUF: ["39 990 Ft", 3999000], RON: ["549,99 lei", 54999],
+    SEK: ["1 200 kr", 120000], NOK: ["kr 1 200", 120000], DKK: ["1.200,00 kr.", 120000], TRY: ["4.299,00 TL", 429900], ILS: ["₪ 499.90", 49990],
+    ZAR: ["R 1 999.00", 199900], AED: ["AED 549", 54900], SAR: ["549 ر.س", 54900], QAR: ["QAR 549", 54900], KWD: ["47.500 د.ك", 47500], BHD: ["BHD 59.500", 59500],
+    OMR: ["OMR 54.900", 54900], JOD: ["JOD 99.900", 99900], AUD: ["$180.00", 18000], NZD: ["$200.00", 20000], SGD: ["$199.00", 19900], MYR: ["RM 549.00", 54900],
+    THB: ["฿4,200", 420000], IDR: ["Rp 2.200.000", 220000000], PHP: ["₱7,000.00", 700000], VND: ["3.300.000₫", 3300000], JPY: ["¥15,400", 15400],
+    KRW: ["139,000 원", 139000], HKD: ["HK$1,099", 109900], INR: ["₹11,999", 1199900]
+  };
+  for (const entry of [...retailerRegions("bestbuy"), ...retailerRegions("adidas"), ...retailerRegions("sephora")]) {
+    const sample = written[entry.currency];
+    assert.ok(sample, "a sample price for " + entry.currency);
+    assert.deepEqual(amounts(sample[0], entry.currency as "USD")[0], { minor: sample[1], currency: entry.currency }, catalogStoreId(entry) + " " + sample[0]);
+  }
+  assert.deepEqual(amounts("HDMI Cable 6 Ft", "CAD"), [], "feet are not forints");
+  assert.deepEqual(amounts("Samba OG 2024", "TRY"), []);
 });
 
 test("recognises add-to-cart labels that name a quantity or product", () => {

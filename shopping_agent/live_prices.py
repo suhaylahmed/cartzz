@@ -10,6 +10,7 @@ import socket
 import time
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
+from html import escape
 from urllib.parse import parse_qs, unquote_plus, urljoin, urlsplit, urlunsplit
 
 import httpx
@@ -30,6 +31,8 @@ MARKETS = {"amazon-us": ("the United States", "USD"), "ebay": ("the United State
 RUN_SECONDS = 75
 STATIC_SECONDS = 16  # One HTTP fetch of a store page, including its redirects and robots.txt checks.
 RENDER_SETTLE_MS = 1800
+RESULTS_WAIT_MS = 8000  # Many stores draw their results, or a product's price, seconds after the page has loaded.
+PRODUCT_WAIT_MS = 6000
 PAGE_SECONDS = 30  # Reading a fetched page, including a headless-browser render when prices need JavaScript.
 MAX_PAGES = 22
 MAX_CONCURRENT_PAGES = 8  # Plain HTTP fetches are cheap; browser renders have their own, smaller limit.
@@ -70,8 +73,9 @@ NOT_STORES = (
     "desidime.com", "91wheels.com", "zeebiz.com", "thehindu.com", "moneycontrol.com",
 )
 DETAIL_PATH = re.compile(r"/(?:p|dp|gp/product|product|products|pd|item|listing)/[^/]+$|(?:-p-|-iid-)[\w-]+$", re.I)
+NUMBERED_PATH = r"/\d{5,}/(?:[a-z0-9]+-){3,}[a-z0-9.]+$"  # "/monitors/272516/aoc-27-inch-gaming-monitor.html"
 PRODUCT_PATH = re.compile(r"/(?:p|dp|ip|pdp|prd|gp/product|product|products|pd|item|listing|buy|itm\w*)/|/buy-[\w-]+/[\w-]|/items/\d|/p$|-p-|-iid-|\.html?$"
-                          r"|[/_-]\d{5,}/?$", re.I)
+                          r"|[/_-]\d{5,}/?$|" + NUMBERED_PATH, re.I)
 MAX_ANCHORS = 2500  # Large menus come first in the HTML; a store's results can start hundreds of links down.
 LABEL_PRICE = re.compile(r"(?:₹|\brs\.?|\$|£|€|\baed)\s*(\d[\d,]*(?:\.\d{1,2})?)", re.I)
 LOGIN_PATH = re.compile(r"^/(?:login|signin|sign-in|checkpoint|accounts/login)(?:[/.?]|$)", re.I)
@@ -111,7 +115,8 @@ CONDITION_DOUBT = re.compile(
 # A menu entry such as "Deals & Second-hand", or India's "open box delivery" (the parcel is checked at the door).
 DEPARTMENT = re.compile(r"^\W*(?:deals|offers|sale|shop|outlet|buy|sell|trade)\b.{0,20}(?:second[- ]?hand|refurbished|renewed|"
                         r"pre[- ]?owned|open[- ]?box)\W*$|open[- ]?box (?:delivery|inspection)", re.I)
-SEPARATE_OFFER = re.compile(r"^\W*(?:open[- ]?box|refurbished|renewed|pre[- ]?owned) (?:also )?(?:available|from|options?)\b", re.I)
+SEPARATE_OFFER = re.compile(r"^\W*(?:open[- ]?box|refurbished|renewed|pre[- ]?owned) (?:also )?(?:available|from|options?)\b"
+                            r"|^\W*(?:used|renewed|refurbished|open[- ]?box)[^\n]{0,20}\(\d+\) from\b|\bis (?:also )?available as renewed\b", re.I)
 # Where a product page's own listing ends and strips of other products begin.
 OTHER_PRODUCTS = re.compile(r"similar products|you (may|might) (also )?like|customers (also|who) (viewed|bought)|"
                             r"frequently bought|related products|recently viewed|top picks|more from this|"
@@ -343,7 +348,7 @@ def catalog_url(url):
             or bool(re.fullmatch(r"/shop/page/\d+", path))
             or bool(CATALOG_PATH.search(path))
             or bool(STOREFRONT_PATH.search(path) and not DETAIL_PATH.search(path))
-            or ("s" in parse_qs(parts.query, keep_blank_values=True) and not re.search(r"/(?:dp|p|product|products)/[^/]+", path))
+            or ("s" in parse_qs(parts.query, keep_blank_values=True) and not re.search(r"/(?:dp|p|product|products)/[^/]+|" + NUMBERED_PATH, path))
             or (path.startswith("/collections/") and not re.search(r"/products/[^/]+$", path)))
 
 
@@ -494,7 +499,8 @@ def listing_links(page, base, words, tiers_matter=True, target="", any_word=Fals
     words = {singular(word) for word in words}
     found, fresh, prices, picked = {}, {}, {}, {}
     for anchor in page.css("a[href]")[:MAX_ANCHORS]:
-        url = clean_url(urljoin(base, anchor.attrib.get("href", "")))
+        # Browsers accept a space in a link ("?keyword=gaming monitor") and send it encoded.
+        url = clean_url(urljoin(base, anchor.attrib.get("href", "").strip().replace(" ", "%20")))
         url = product_url(url) if url else None
         if (not url or host_of(url) != host_of(base) or catalog_url(url) or cart_action_url(url)
                 or url.split("?")[0].rstrip("/") == base.split("?")[0].rstrip("/")):
@@ -1152,9 +1158,12 @@ def verified_offer(row, evidence, url, via, cart_host, mode="exact", named=None,
     if conditions:
         condition = next(iter(conditions))
     # Require a condition label or a standalone value. "New Balance" and "Used for" are not conditions.
-    condition_text = re.search(
-        r"(?im)^\s*(?:condition\s*:?\s*)?(used|renewed|refurbished|open[- ]box|pre[- ]?owned|second[- ]hand|new)"
-        r"(?=\s*(?:$|[-–—|:,(]))", evidence["focus"])
+    labels = re.finditer(
+        r"(?im)^\s*(?:condition\s*:?\s*)?(?!(?!new)[a-z -]+\(\d+\) from\b)"  # "Used (3) from" links to other offers.
+        r"(used|renewed|refurbished|open[- ]box|pre[- ]?owned|second[- ]hand|new)(?=\s*(?:$|[-–—|:,(]))([^\n]*)\n*([^\n]*)", evidence["focus"])
+    # "OPEN BOX" above a price of its own is another offer beside this one.
+    condition_text = next((found for found in labels if found[1].lower() == "new" or found[2].strip()
+                           or not visible_market_prices(found[3], currency, True) or amount_in(price_minor, found[3], currency, url)), None)
     label = condition_text[1].lower() if condition_text else ""
     secondhand = SECOND_HAND.search(page_title) or (label and label != "new")
     if mode != "used" and (condition in ("used", "refurbished") or secondhand):
@@ -1317,39 +1326,45 @@ EARLY_FOLLOW_UP_HOSTS = 6
 
 # Specialist Indian stores for a kind of product. These only steer the web search toward more sellers; any store
 # the search finds is still checked, and these stores pass the same robots.txt and listing checks as every other.
+# For each kind of product: Indian stores, then the stores of other markets.
 STORE_HINTS = [
     (r"phones?|smartphones?|iphone|ipad|macbook|laptops?|tablets?|earbuds?|earphones?|headphones?|headsets?|speakers?|"
      r"smart ?watch(es)?|tvs?|televisions?|cameras?|monitors?|keyboards?|mouse|routers?|consoles?|chargers?|"
      r"power ?banks?|refrigerators?|fridges?|washing machines?|air conditioners?|microwaves?|mixer grinders?|"
      r"air fryers?|vacuum cleaners?|printers?|trimmers?|hair dryers?",
-     "Croma, Reliance Digital, Vijay Sales, Tata CLiQ, JioMart and the brand's own online store"),
+     "Croma, Reliance Digital, Vijay Sales, Tata CLiQ, JioMart and the brand's own online store",
+     {"USD": "Best Buy, Target, B&H Photo, Newegg", "CAD": "Best Buy Canada, Staples Canada, Canada Computers, Costco Canada",
+      "GBP": "Currys, Argos, John Lewis, AO"}),
     (r"foundations?|lipsticks?|lip (colou?r|balm|gloss)|mascara|kajal|eyeliners?|primers?|serums?|moisturi[sz]ers?|"
      r"sunscreens?|shampoos?|conditioners?|perfumes?|fragrances?|face ?wash|cleansers?|makeup|skin ?care|hair oil",
-     "Nykaa, Purplle, Tira, Myntra and the brand's own online store"),
+     "Nykaa, Purplle, Tira, Myntra and the brand's own online store",
+     {"USD": "Sephora, Ulta, Target", "CAD": "Shoppers Drug Mart, Sephora Canada", "GBP": "Boots, Sephora UK, Superdrug"}),
     (r"shoes?|sneakers?|sandals?|slippers?|t ?shirts?|shirts?|jeans|trousers?|joggers?|shorts|kurtas?|kurtis?|sarees?|"
      r"dress(es)?|jackets?|hoodies?|sweatshirts?|watch(es)?|sunglasses|bags?|backpacks?|duffel|duffle|wallets?|"
      r"handbags?|luggage|suitcases?|trolley",
-     "Myntra, Ajio, Tata CLiQ, Nykaa Fashion and the brand's own online store"),
+     "Myntra, Ajio, Tata CLiQ, Nykaa Fashion and the brand's own online store",
+     {"USD": "Macy's, Kohl's, Target and the brand's own online store", "CAD": "Sport Chek, Simons and the brand's own online store",
+      "GBP": "John Lewis, Next, ASOS and the brand's own online store"}),
     (r"tables?|chairs?|sofas?|beds?|wardrobes?|shelf|shelves|lamps?|vases?|curtains?|rugs?|carpets?|cushions?|"
      r"comforters?|bedsheets?|pillows?|cookware|kadai|pressure cookers?|flasks?|bottles?|lunch ?box(es)?|containers?|"
      r"dinner ?sets?|mattress(es)?",
-     "Pepperfry, Urban Ladder, IKEA India, Home Centre, Wakefit and the brand's own online store"),
+     "Pepperfry, Urban Ladder, IKEA India, Home Centre, Wakefit and the brand's own online store",
+     {"USD": "Target, Wayfair, IKEA, Home Depot", "CAD": "Canadian Tire, IKEA Canada, Structube", "GBP": "Argos, Dunelm, IKEA, John Lewis"}),
 ]
 
 
 def store_hints(text, currency="INR"):
-    """Specialist Indian stores worth searching for this kind of product, or an empty string."""
+    """The market's stores worth searching for this kind of product, or an empty string."""
     if currency == "CAD" and text:
         shops = {"phone": "Best Buy Canada, Staples Canada", "shoe": "Sport Chek, The Shoe Company",
                  "slippers": "SoftMoc, The Shoe Company", "foundation": "Shoppers Drug Mart, Sephora Canada",
                  "duffel": "Sport Chek, Decathlon Canada"}
-        return shops.get(category(text), "")
-    if currency != "INR" or not text:
-        return ""
-    lowered = squash(text)
-    for pattern, stores in STORE_HINTS:
+        if hint := shops.get(category(text)):
+            return hint
+    lowered = squash(text or "")
+    for pattern, indian, elsewhere in STORE_HINTS:
         if re.search(rf"\b(?:{pattern})\b", lowered):
-            return stores
+            return indian if currency == "INR" else elsewhere.get(currency, "")
     return ""
 
 
@@ -1599,6 +1614,7 @@ class LiveRun:
         self.extract_queue = asyncio.Queue()
         self.offers = 0
         self.own = ()  # The cart's brand and model, which Similar opens last.
+        self.store_pages = set()  # Stores' own search pages, which are drawn in a browser when they come without products.
         self.leads = {}  # Matching listings found but not read. Those at stores that refuse the agent are shown as links.
         self.query = ""  # This run's search wording.
         self.options = []  # Similar: rival products and same-brand models to look for by name.
@@ -2032,6 +2048,7 @@ class LiveRun:
                     if url := clean_url(found.get(option["name"], "")):
                         self.named_pages[url] = option
                         pages.append(url)
+        self.store_pages.update(pages)
         if pages:
             self.step("done", f"Searching {len(pages)} {'store' if len(pages) == 1 else 'stores'} directly",
                       kind="search", detail=", ".join(host_of(url) for url in pages))
@@ -2338,6 +2355,8 @@ class LiveRun:
         if evidence.get("article"):  # Its links lead to more articles, and rendering it in a browser would cost another slot.
             self.step("skipped", f"Skipped {host}", kind="page", url=final, step_id=step, detail="Article, not a store page")
             return
+        if not evidence["product_page"] and self.read_results(page, final, step):
+            return
         opened = self.follow_product_links(page, final, client, step, depth, evidence["product_page"])
         if opened and not evidence["product_page"]:
             return
@@ -2345,15 +2364,16 @@ class LiveRun:
             self.step("skipped", f"Skipped {host}", kind="page", url=final, step_id=step,
                       detail=f"No {self.named_pages[final]['name']} in this store's results")
             return
-        store_search = evidence["collection"] and not opened and (
-            permitted_store(final) or self.mode == "used" and permissions.all_stores_permitted())
+        store_search = not opened and (evidence["collection"] and (
+            permitted_store(final) or self.mode == "used" and permissions.all_stores_permitted()) or url in self.store_pages)
         if not evidence["has_price"] or not evidence["product_page"] and not evidence["collection"] or store_search:
             # The product details (or a permitted store's search results) may require JavaScript.
             self.step("running", f"Rendering {host} in a browser", kind="page", url=url, step_id=step)
             async with self.render_slots:
                 browser = await self.browser_session()
                 # Many stores never go network-idle (tracking, chat), so read the page shortly after it has loaded.
-                page = await browser.fetch(final, network_idle=False, wait=RENDER_SETTLE_MS,
+                page = await browser.fetch(final, network_idle=False, wait=0,
+                                           page_action=self.wait_for_content(url in self.store_pages or evidence["collection"]),
                                            timeout=int(min(12, self.remaining()) * 1000),
                                            solve_cloudflare=False)
             rendered = clean_url(str(getattr(page, "url", final)))
@@ -2387,6 +2407,64 @@ class LiveRun:
         self.checked += 1
         self.step("running", f"Cartzz is reading the price on {host}", kind="page", url=final, step_id=step)
         await self.extract_queue.put((final, evidence, via, step))
+
+    def wait_for_content(self, results):
+        """Wait for what the page is opened for: a few matching product links, or a product's name and price."""
+        words = [word[:6] for word in (self.type_words or self.model_words or product_words(self.target)[:3])]
+        ready = (f"""() => {{ const words = {json.dumps(words)}; let found = 0;
+            for (const link of document.querySelectorAll('a[href]')) {{
+                const name = link.textContent.trim(), slug = link.pathname.split('/').some(part => part.split('-').length > 4);
+                // Menus name kinds of product too, but a product's own name is long.
+                if (link.pathname !== location.pathname && (name.length > 30 || slug)
+                    && words.some(word => (link.pathname + ' ' + name).toLowerCase().includes(word)) && ++found > 5) return true;
+            }} return false; }}""" if results else
+                 r"""() => !!document.querySelector('h1')?.innerText.trim() &&
+            /(?:[$£€₹₽]|Rs\.?|AED|CAD|USD)\s?\d|\d\s?(?:€|₽|zł|kr)/.test(document.body.innerText)""")
+
+        async def wait(page):
+            end = time.monotonic() + min((RESULTS_WAIT_MS if results else PRODUCT_WAIT_MS) / 1000, max(0, self.remaining() - 5))
+            await asyncio.sleep(RENDER_SETTLE_MS / 1000)
+            while time.monotonic() < end:
+                try:
+                    if await page.evaluate(ready):
+                        break
+                except Exception:  # The page is moving to another address.
+                    pass
+                await asyncio.sleep(0.4)
+            return page
+        return wait
+
+    def read_results(self, page, url, step):
+        """Queue the matching products a results page describes in full, without opening each one."""
+        from scrapling.parser import Selector
+
+        host = host_of(url)
+        listed = {entry["url"]: entry for entry in stores.listed_products(host, str(getattr(page, "html_content", "") or ""))}
+        if not listed or self.expanded.get(host, 0) >= MAX_RESULTS_PAGES:
+            return False
+        self.expanded[host] = self.expanded.get(host, 0) + 1
+        generic = self.mode == "similar" and bool(self.product_type)
+        words = (self.type_words if generic else self.model_words) or product_words(self.target)[:3]
+        links = "".join(f'<a href="{escape(entry["url"])}">{escape(entry["name"])} ${entry["price"]}</a>' for entry in listed.values())
+        picked = [link for link in listing_links(Selector(links), url, words, False, self.target, any_word=generic,
+                                                 budget=self.item.get("pricePaise") if generic else None, own=self.own if generic else (),
+                                                 picks=self.options, currency=self.currency) if link not in self.read_urls]
+        picked = picked[:LISTINGS_PER_RESULTS_PAGE]
+        self.step("done", f"Read {len(picked)} matching products on {host}" if picked else f"No match in the results on {host}",
+                  kind="page", url=url, step_id=step)
+        for link in picked:
+            entry = listed[link]
+            data = {"@type": "Product", "name": entry["name"], "brand": entry["brand"], "sku": entry["sku"], "image": entry["image"], "offers": {
+                "@type": "Offer", "price": entry["price"], "priceCurrency": entry["currency"], "itemCondition": "RefurbishedCondition" if SECOND_HAND.search(entry["name"]) else "NewCondition",
+                "availability": "InStock" if entry["in_stock"] else "OutOfStock"}}
+            product = Selector(f'<html><head><script type="application/ld+json">{json.dumps(data).replace("<", chr(92) + "u003c")}</script></head><body>'
+                               f'<h1>{escape(entry["name"])}</h1><p>${entry["price"]}</p>'
+                               f'{"<button>Add to cart</button>" if entry["in_stock"] else "<button>Sold out</button>"}</body></html>')
+            self.read_urls.add(link)
+            self.checked += 1
+            reading = self.step("running", f"Cartzz is reading the price on {host}", kind="page", url=link)
+            self.extract_queue.put_nowait((link, page_evidence(product, link, {"name": self.target, "currency": self.currency}), "http", reading))
+        return True
 
     async def browser_session(self):
         async with self.browser_lock:

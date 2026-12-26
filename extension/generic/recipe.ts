@@ -108,19 +108,41 @@ export function recipeCount(recipe: DomRecipe) {
   return shown === undefined ? null : Number(shown);
 }
 
+/** Whether the rows' quantities add up to the units the store itself counts. True when the store shows no count. */
+export function matchesUnits(recipe: DomRecipe, items: Item[]) {
+  const shown = recipe.units ? textOf(first(document, recipe.units))?.match(/\d{1,4}/)?.[0] : undefined;
+  return shown === undefined || Number(shown) === items.reduce((units, item) => units + item.quantity, 0);
+}
+
+/** The currency in use on a site that sells in several with the same symbol. */
+export function recipeCurrency(recipe: DomRecipe) {
+  return currencyOf(recipe.currencies?.find(({ selector }) => query(document, selector).length)?.currency);
+}
+
+/** Whether a selector matches something on screen. */
+export const shows = (css: string | null | undefined) => query(document, css, true).some(visible);
+
+/** An option's text. A size or shade list holds the chosen option's name, not the store's code for it. */
+function optionText(node: Element) {
+  return node instanceof HTMLSelectElement ? tidy(node.selectedOptions[0]?.textContent) : textOf(node);
+}
+
 /** Reads every row, or nothing when one is incomplete, so a half-rendered list is never recorded. */
 function readRows(rows: Element[], fields: RowFields, fallback: PriceCurrency, defaultQuantity: number | null = null): Item[] | null {
   const items: Item[] = [];
   const keys = new Set<string>();
   for (const row of rows) {
-    const name = textOf(first(row, fields.name));
+    const title = textOf(first(row, fields.name));
+    const brand = fields.brand ? textOf(first(row, fields.brand)) : null;
+    const name = title && brand && !title.toLowerCase().startsWith(brand.toLowerCase()) ? brand + " " + title : title;
     const qty = quantityIn(row, fields.qty, fields.qtyAttr) ?? fields.qtyDefault ?? defaultQuantity;
     if (!name || !qty) return null;
     const linkNode = fields.link ? first(row, fields.link) : row.querySelector("a[href]");
     const url = absoluteUrl(linkNode?.getAttribute("href"));
-    const variant = fields.variant ? query(row, fields.variant, true).filter(visible).map(textOf).filter(Boolean).join(" · ").slice(0, 120) || null : null;
-    const priceScope = fields.price ? first(row, fields.price) : row;
-    const money = priceScope ? (fields.price ? amounts(textOf(priceScope), fallback)[0] ?? null : unitPriceFrom(priceScope, qty, fallback)) : null;
+    const variant = fields.variant ? query(row, fields.variant, true).filter(visible).map(optionText).filter(Boolean).join(" · ").slice(0, 120) || null : null;
+    const priceScope = fields.price ? query(row, fields.salePrice, true).find(visible) ?? first(row, fields.price) : row;
+    let money = priceScope ? (fields.price ? amounts(textOf(priceScope), fallback)[0] ?? null : unitPriceFrom(priceScope, qty, fallback)) : null;
+    if (money && fields.priceIsTotal) money = { ...money, minor: Math.round(money.minor / qty) };
     const keyNode = fields.key ? first(row, fields.key) : row;
     const rawKey = fields.keyAttr ? keyNode?.getAttribute(fields.keyAttr) : fields.key ? textOf(keyNode) : null;
     let key = safeKey(rawKey) ?? "r:" + hash([url ? new URL(url).pathname : name, variant ?? ""].join("|"));
@@ -142,7 +164,8 @@ export function readSavedRows(recipe: DomRecipe, fallback: PriceCurrency) {
 }
 
 export function readDomRecipe(recipe: DomRecipe, fallback: PriceCurrency): Reading | null {
-  if (recipe.loading && first(document, recipe.loading)) return null;
+  if (shows(recipe.loading)) return null;
+  fallback = recipeCurrency(recipe) ?? fallback;
   const root = recipe.root ? first(document, recipe.root) : document.body;
   if (!root) return null;
   const rows = query(root, recipe.rows, true).filter(visible);
@@ -150,7 +173,7 @@ export function readDomRecipe(recipe: DomRecipe, fallback: PriceCurrency): Readi
     return recipe.empty && first(document, recipe.empty) ? { kind: "snapshot", items: [] } : null;
   }
   const items = readRows(rows, recipe.fields, fallback);
-  return items && { kind: "snapshot", items };
+  return items && matchesUnits(recipe, items) ? { kind: "snapshot", items } : null;
 }
 
 function at(value: unknown, path: string | null | undefined): unknown {

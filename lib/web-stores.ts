@@ -29,7 +29,7 @@ const multiLabelSuffixes = new Set([
   "co.nz", "co.jp", "ne.jp", "co.kr", "com.cn", "com.hk", "com.tw", "com.sg", "com.my", "com.ph", "co.id",
   "co.th", "com.vn", "com.br", "com.mx", "com.ar", "com.co", "com.pe", "com.tr", "com.sa", "com.eg", "co.za",
   "com.ng", "co.ke", "com.pk", "com.bd", "com.np", "com.lk", "co.il", "com.ua", "com.pl", "com.be",
-  "co.cr", "com.gt", "com.sv", "com.hn", "com.ni"
+  "co.cr", "com.gt", "com.sv", "com.hn", "com.ni", "com.kw", "com.qa", "com.bh", "com.om", "com.jo"
 ]);
 
 export function registrableDomain(hostname: string): string | null {
@@ -104,7 +104,8 @@ const imageCdns = [
   /^i\d\.wp\.com$/, /^res\.cloudinary\.com$/, /\.kwcdn\.com$/, /^assets\.ajio\.com$/, /^rukminim?\d*\.flixcart\.com$/,
   /\.gumlet\.io$/, /\.imagekit\.io$/, /\.cdn\.storyblok\.com$/, /^i\.ebayimg\.com$/,
   /^(?:images-(?:na|eu|fe)\.ssl-images-amazon\.com|(?:ecx|images)\.images-amazon\.com)$/,
-  /^static\.nike\.com$/, /^images\.puma\.com$/
+  /^static\.nike\.com$/, /^images\.puma\.com$/, /^assets\.adidas\.com$/, /^multimedia\.bbycastatic\.ca$/,
+  /^media\.sephora\.eu$/, /^cdn1\.feelunique\.com$/, /^image-optimizer-reg\.production\.sephora-asia\.net$/
 ];
 const keepImageParams = new Set(["v", "width", "w", "h", "height", "wid", "hei", "fmt", "qlt", "format"]);
 const retailerImageHost: Readonly<Record<string, string>> = { "zepto.com": "cdn.zeptonow.com" };
@@ -136,10 +137,16 @@ const jsonPath = z.string().regex(/^[\w$-]+(?:\.[\w$-]+){0,8}$/);
 const rowFields = z.object({
   key: optionalSelector, keyAttr: attribute.nullable().optional(),
   name: selector, link: optionalSelector, variant: optionalSelector,
+  /** Shown before the name, for stores that print the brand on a line of its own. */
+  brand: optionalSelector,
   qty: selector, qtyAttr: attribute.nullable().optional(),
   /** For stores that leave the quantity box out of one-of-a-kind lines. Elsewhere a missing quantity means a half-loaded row. */
   qtyDefault: z.literal(1).optional(),
-  price: optionalSelector, image: optionalSelector, eta: optionalSelector
+  price: optionalSelector, image: optionalSelector, eta: optionalSelector,
+  /** The reduced price inside a row, read before `price` when the store shows both. */
+  salePrice: optionalSelector,
+  /** The row's price covers every unit, so it is divided by the quantity. */
+  priceIsTotal: z.literal(true).optional()
 });
 export type RowFields = z.infer<typeof rowFields>;
 export const domRecipe = z.object({
@@ -155,7 +162,18 @@ export const domRecipe = z.object({
   loading: optionalSelector,
   /** The cart's own count of lines, not units. When it is shown, that many rows must load before they are recorded. */
   count: optionalSelector,
+  /** The cart's own count of units. Rows whose quantities add up to anything else are still being updated. */
+  units: optionalSelector,
   badge: optionalSelector,
+  /**
+   * Markup found only on this store's own cart. While it is on the page, nothing but the recipe may read the cart, so
+   * a cart that fails to load is reported instead of its suggestions being recorded.
+   */
+  owns: optionalSelector,
+  /** The store can show an empty cart while its header still counts items. Such a page is not believed. */
+  emptyNeedsBadge: z.literal(true).optional(),
+  /** For a site that sells in several currencies with the same symbol: the first match names the one in use. */
+  currencies: z.array(z.object({ selector, currency: z.string().regex(/^[A-Z]{3}$/) })).max(10).optional(),
   addControl: z.string().max(200).nullable().optional(),
   /** Saved-for-later rows shown on the cart page, outside the cart itself. */
   saved: z.object({ rows: selector, fields: rowFields }).nullable().optional(),
@@ -184,8 +202,11 @@ export type JsonRecipe = z.infer<typeof jsonRecipe>;
 export type Recipe = z.infer<typeof recipeSchema>;
 
 export type WebGroup = "india-retail" | "india-quick" | "global" | "regional";
-export const regionalRetailers = ["walmart", "target"] as const;
+/** Stores with a site in many countries. The popup shows each as one switch with its regions inside. */
+export const regionalRetailers = ["walmart", "target", "bestbuy", "adidas", "sephora"] as const;
 export type RegionalRetailer = typeof regionalRetailers[number];
+export const regionalRetailerNames: Record<RegionalRetailer, string> =
+  { walmart: "Walmart", target: "Target", bestbuy: "Best Buy", adidas: "Adidas worldwide", sephora: "Sephora" };
 export type WebCatalogEntry = {
   domain: string; name: string; currency: string; group: WebGroup;
   /** Absolute cart URL on the store. */
@@ -220,7 +241,7 @@ export function webCartUrl(store: WebStoreId) {
   return catalogEntry(store)?.cart ?? "https://www." + webDomain(store) + "/cart";
 }
 
-/** Each catalog store has a bundled logo at `public/retailers/web-<domain>.png`. */
+/** Each catalog store has a bundled logo at `public/retailers/<logo>.png`, or `web-<domain>.png` when it names none. */
 export const webCatalog: WebCatalogEntry[] = [
   // India: fashion, electronics and home
   { domain: "ajio.com", name: "AJIO", currency: "INR", group: "india-retail", cart: "https://www.ajio.com/cart", hosts: ["www.ajio.com"] },
@@ -241,7 +262,7 @@ export const webCatalog: WebCatalogEntry[] = [
   // Global
   { domain: "walmart.com", name: "Walmart US", currency: "USD", group: "global", cart: "https://www.walmart.com/cart", hosts: ["www.walmart.com"], primary: "walmart" },
   { domain: "target.com", name: "Target US", currency: "USD", group: "global", cart: "https://www.target.com/cart", hosts: ["www.target.com"], primary: "target" },
-  { domain: "bestbuy.com", name: "Best Buy", currency: "USD", group: "global", cart: "https://www.bestbuy.com/cart", hosts: ["www.bestbuy.com"] },
+  { domain: "bestbuy.com", name: "Best Buy US", currency: "USD", group: "global", cart: "https://www.bestbuy.com/cart", hosts: ["www.bestbuy.com"], primary: "bestbuy" },
   { domain: "etsy.com", name: "Etsy", currency: "USD", group: "global", cart: "https://www.etsy.com/cart", hosts: ["www.etsy.com"] },
   { domain: "aliexpress.com", name: "AliExpress", currency: "USD", group: "global", cart: "https://www.aliexpress.com/p/shoppingcart/index.html",
     hosts: ["www", "es", "fr", "de", "pt", "it", "nl", "pl", "ja", "ko", "ar", "he", "tr", "th", "vi", "id"].map(name => name + ".aliexpress.com") },
@@ -311,6 +332,8 @@ const sharedStorefronts: Record<string, SharedStorefront> = {
     cart: market => `https://${market === "gb" ? "uk" : market}.shein.com/cart` },
   "noon.com": { name: "noon", logo: "web-noon.com", defaultMarket: "ae", source: "path",
     cart: market => `https://www.noon.com/${({ ae: "uae", sa: "saudi", eg: "egypt" } as Record<string, string>)[market]}-en/cart/` },
+  "sephora.me": { name: "Sephora", logo: "sephora", defaultMarket: "ae", source: "path",
+    cart: market => `https://www.sephora.me/${market}-en/basket` },
   "desertcart.com": { name: "Desertcart", logo: "desertcart", defaultMarket: "us", source: "host",
     cart: market => market === "ca" ? "https://canada.desertcart.com/#cartfolio-cart" : "https://www.desertcart.com/#cartfolio-cart" }
 };
@@ -327,12 +350,54 @@ function storefrontMarket(url: URL, domain: string) {
   return marketCurrency(raw) ? (raw === "uk" ? "gb" : raw) : undefined;
 }
 
+const shortNames: Record<string, string> = { us: "US", gb: "UK", ae: "UAE", hk: "Hong Kong", tr: "Turkey" };
+function storefronts(primary: RegionalRetailer, name: string, logo: string,
+  sites: readonly (readonly [domain: string, market: string, cartPath: string])[]): WebCatalogEntry[] {
+  return sites.map(([domain, market, path]) => ({ domain, name: name + " " + (shortNames[market] ?? marketName(market)),
+    currency: marketCurrencies[market], group: "regional", cart: "https://www." + domain + path, hosts: ["www." + domain], logo, primary }));
+}
+
+// Every country with its own Adidas shop. India (adidas.co.in) is a dedicated store.
+const adidasStorefronts = storefronts("adidas", "Adidas", "adidas", [
+  ["adidas.com", "us", "/us/cart"], ["adidas.ca", "ca", "/en/cart"], ["adidas.co.uk", "gb", "/cart"], ["adidas.mx", "mx", "/cart"],
+  ["adidas.com.br", "br", "/cart"], ["adidas.com.ar", "ar", "/cart"], ["adidas.cl", "cl", "/cart"], ["adidas.co", "co", "/cart"],
+  ["adidas.pe", "pe", "/cart"], ["adidas.de", "de", "/cart"], ["adidas.fr", "fr", "/cart"], ["adidas.es", "es", "/cart"],
+  ["adidas.it", "it", "/cart"], ["adidas.nl", "nl", "/cart"], ["adidas.be", "be", "/en/cart"], ["adidas.at", "at", "/cart"],
+  ["adidas.ch", "ch", "/en/cart"], ["adidas.ie", "ie", "/cart"], ["adidas.pt", "pt", "/cart"], ["adidas.gr", "gr", "/cart"],
+  ["adidas.pl", "pl", "/cart"], ["adidas.cz", "cz", "/cart"], ["adidas.sk", "sk", "/cart"], ["adidas.hu", "hu", "/cart"],
+  ["adidas.ro", "ro", "/cart"], ["adidas.se", "se", "/cart"], ["adidas.no", "no", "/cart"], ["adidas.dk", "dk", "/cart"],
+  ["adidas.fi", "fi", "/cart"], ["adidas.com.tr", "tr", "/tr/cart"], ["adidas.co.il", "il", "/cart"], ["adidas.co.za", "za", "/cart"],
+  ["adidas.ae", "ae", "/en/cart"], ["adidas.sa", "sa", "/en/cart"], ["adidas.qa", "qa", "/en/cart"], ["adidas.bh", "bh", "/en/cart"],
+  ["adidas.com.kw", "kw", "/en/cart"], ["adidas.jo", "jo", "/en/cart"], ["adidas.com.au", "au", "/cart"], ["adidas.co.nz", "nz", "/cart"],
+  ["adidas.com.sg", "sg", "/cart"], ["adidas.com.my", "my", "/en/cart"], ["adidas.co.th", "th", "/th/cart"], ["adidas.co.id", "id", "/id/cart"],
+  ["adidas.com.ph", "ph", "/cart"], ["adidas.com.vn", "vn", "/vi/cart"], ["adidas.jp", "jp", "/cart"], ["adidas.co.kr", "kr", "/cart"],
+  ["adidas.com.hk", "hk", "/cart"]
+]);
+
+// The United States and Canada share one site and one basket. The Gulf shares sephora.me, with the country in its path.
+const sephoraStorefronts: WebCatalogEntry[] = [
+  { domain: "sephora.com", name: "Sephora US & Canada", currency: "USD", group: "regional", cart: "https://www.sephora.com/basket",
+    hosts: ["www.sephora.com"], logo: "sephora", primary: "sephora" },
+  ...storefronts("sephora", "Sephora", "sephora", [
+    ["sephora.co.uk", "gb", "/shop/basket"], ["sephora.fr", "fr", "/panier"], ["sephora.de", "de", "/warenkorb"], ["sephora.es", "es", "/cesta"],
+    ["sephora.it", "it", "/carrello"], ["sephora.pt", "pt", "/carrinho"], ["sephora.gr", "gr", "/kalathi-agoron"], ["sephora.pl", "pl", "/koszyk"],
+    ["sephora.cz", "cz", "/kosik"], ["sephora.ro", "ro", "/cos-de-cumparaturi"], ["sephora.dk", "dk", "/varekurv"], ["sephora.se", "se", "/varukorg"],
+    ["sephora.ch", "ch", "/fr/panier"], ["sephora.com.tr", "tr", "/sepetim"], ["sephora.com.br", "br", "/checkout/cart/"], ["sephora.com.mx", "mx", "/cart/"],
+    ["sephora.com.au", "au", "/cart"], ["sephora.nz", "nz", "/cart"], ["sephora.sg", "sg", "/cart"], ["sephora.my", "my", "/cart"],
+    ["sephora.co.th", "th", "/cart"], ["sephora.co.id", "id", "/cart"], ["sephora.ph", "ph", "/cart"], ["sephora.hk", "hk", "/cart"]
+  ]),
+  { domain: "sephora.in", name: "Sephora India", currency: "INR", group: "regional", cart: "https://sephora.in/cart",
+    hosts: ["www.sephora.in", "sephora.in"], logo: "sephora", primary: "sephora" },
+  ...(["ae", "sa", "qa", "kw", "bh", "om"] as const).map((market): WebCatalogEntry => ({ domain: "sephora.me", ...(market === "ae" ? {} : { market }),
+    name: "Sephora " + (shortNames[market] ?? marketName(market)), currency: marketCurrencies[market], group: "regional",
+    cart: sharedStorefronts["sephora.me"].cart(market), hosts: ["www.sephora.me"], logo: "sephora", primary: "sephora" }))
+];
+
 const regionalWebStorefronts: WebCatalogEntry[] = [
   { domain: "nike.com", name: "Nike US", currency: "USD", group: "regional", cart: "https://www.nike.com/cart", hosts: ["www.nike.com"], logo: "nike" },
   { domain: "puma.com", name: "PUMA US", currency: "USD", group: "regional", cart: "https://us.puma.com/us/en/cart", hosts: ["us.puma.com"], logo: "puma" },
-  { domain: "adidas.com", name: "Adidas US", currency: "USD", group: "regional", cart: "https://www.adidas.com/us/cart", hosts: ["www.adidas.com"], logo: "adidas" },
-  { domain: "adidas.ca", name: "Adidas Canada", currency: "CAD", group: "regional", cart: "https://www.adidas.ca/en/cart", hosts: ["www.adidas.ca"], logo: "adidas" },
-  { domain: "adidas.co.uk", name: "Adidas UK", currency: "GBP", group: "regional", cart: "https://www.adidas.co.uk/cart", hosts: ["www.adidas.co.uk"], logo: "adidas" },
+  ...adidasStorefronts,
+  ...sephoraStorefronts,
   { domain: "reebok.com", name: "Reebok US", currency: "USD", group: "regional", cart: "https://www.reebok.com/cart", hosts: ["www.reebok.com"], logo: "reebok" },
   { domain: "reebok.ca", name: "Reebok Canada", currency: "CAD", group: "regional", cart: "https://reebok.ca/cart", hosts: ["reebok.ca"], logo: "reebok" },
   { domain: "walmart.ca", name: "Walmart Canada", currency: "CAD", group: "regional", cart: "https://www.walmart.ca/en/cart", hosts: ["www.walmart.ca"], logo: "web-walmart.com", primary: "walmart" },
@@ -346,7 +411,7 @@ const regionalWebStorefronts: WebCatalogEntry[] = [
   })),
   { domain: "lider.cl", name: "Walmart Chile (Lider)", currency: "CLP", group: "regional", cart: "https://www.lider.cl/cart", hosts: ["www.lider.cl"], logo: "web-walmart.com", primary: "walmart" },
   { domain: "target.com.au", name: "Target Australia", currency: "AUD", group: "regional", cart: "https://www.target.com.au/spc/basket/", hosts: ["www.target.com.au"], logo: "web-target.com", primary: "target" },
-  { domain: "bestbuy.ca", name: "Best Buy Canada", currency: "CAD", group: "regional", cart: "https://www.bestbuy.ca/en-ca/basket", hosts: ["www.bestbuy.ca"], logo: "web-bestbuy.com" },
+  { domain: "bestbuy.ca", name: "Best Buy Canada", currency: "CAD", group: "regional", cart: "https://www.bestbuy.ca/en-ca/basket", hosts: ["www.bestbuy.ca"], logo: "web-bestbuy.com", primary: "bestbuy" },
   { domain: "costco.ca", name: "Costco Canada", currency: "CAD", group: "regional", cart: "https://www.costco.ca/CheckoutCartDisplayView", hosts: ["www.costco.ca"], logo: "web-costco.com" },
   // AliExpress sends shoppers in the United States to its own domain.
   { domain: "aliexpress.us", name: "AliExpress US", currency: "USD", group: "regional", cart: "https://www.aliexpress.us/p/shoppingcart/index.html", hosts: ["www.aliexpress.us"], logo: "web-aliexpress.com" },

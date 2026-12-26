@@ -1,5 +1,5 @@
 import type { PriceCurrency, Reading } from "../../lib/cart";
-import { catalogEntry, recipeSchema, storefrontCurrency, type Recipe, type WebStoreId } from "../../lib/web-stores";
+import { catalogEntry, recipeSchema, storefrontCurrency, type DomRecipe, type Recipe, type WebStoreId } from "../../lib/web-stores";
 import type { Adapter } from "../adapters";
 import { cartReaderStore, storeFor, webCartPage } from "../config";
 import { bundledRecipe } from "../recipes";
@@ -8,11 +8,15 @@ import { cartPageEvidence, heuristicCart, matchesCartCount, visibleCartDrawer } 
 import { inSideCart, sideCartContents } from "./side-cart";
 import { detectPlatform, fetchPlatformCart, type Platform } from "./platforms";
 import { addConfirmed, cartBadgeCount, isAddControl, openCartDrawer, previewFor } from "./product";
-import { fetchJsonRecipe, readDomRecipe, readSavedRows, recipeCartPage, recipeCount } from "./recipe";
+import { fetchJsonRecipe, readDomRecipe, readSavedRows, recipeCartPage, recipeCount, recipeCurrency, shows } from "./recipe";
 import { maskedSkeleton } from "./skeleton";
 
 /** How long a store's recipe may fail on a loaded cart page before the heuristic is used instead. */
 const recipeGrace = 3000;
+/** How long an empty cart must stay on screen at a store known to show one while its items are still loading. */
+const emptyHold = 2500;
+/** How long a cart may stay unreadable before the shopper is asked to check it. */
+const unsureLimit = 6000;
 
 /**
  * Reads any shop's cart. In order: the platform's own cart JSON (Shopify, WooCommerce, Magento, BigCommerce),
@@ -36,6 +40,9 @@ export function genericAdapter(store: WebStoreId): Adapter & { subscribe(listene
   let recipeFailingSince = 0;
   let recipeCheck: ReturnType<typeof setTimeout> | undefined;
   let savedMissingSince = 0;
+  let emptySince = 0;
+  /** The page on which cart lines were last read, so removing the last one there is known to be real. */
+  let linesSeenOn: string | undefined;
   let savedCheck: ReturnType<typeof setTimeout> | undefined;
   let lastFetch = 0;
   let lastDetection = 0;
@@ -44,7 +51,7 @@ export function genericAdapter(store: WebStoreId): Adapter & { subscribe(listene
 
   const catalog = catalogEntry(store);
   const bareSelector = store === "web:zepto.com" ? "button[data-mode][data-show-variant-selector]" : undefined;
-  const fallback = (): PriceCurrency => pageCurrency() ?? currencyOf(catalog?.currency) ?? storefrontCurrency(store) ?? "INR";
+  const fallback = (): PriceCurrency => (recipe && !("json" in recipe) ? recipeCurrency(recipe) : null) ?? pageCurrency() ?? currencyOf(catalog?.currency) ?? storefrontCurrency(store) ?? "INR";
   const canFetchCart = () => !!platform || (!!recipe && "json" in recipe);
   const selfReads = () => fetched !== null;
   const onCartPage = () => (cartReaderStore(location.href) === store &&
@@ -67,6 +74,42 @@ export function genericAdapter(store: WebStoreId): Adapter & { subscribe(listene
     clearTimeout(savedCheck);
     savedCheck = setTimeout(notify, 3100);
     return reading;
+  }
+
+  /** Notifies again after a delay, for a cart that has to stay the same for a while before it is believed. */
+  function checkAgain(delay: number) {
+    clearTimeout(recipeCheck);
+    recipeCheck = setTimeout(notify, delay + 50);
+  }
+
+  /** Reads a cart that only its recipe may read. Anything it can't confirm is reported instead of guessed. */
+  function readOwned(owned: DomRecipe, emptyShown: boolean, settling: boolean): Reading | null {
+    const page = location.pathname;
+    const reading = settling ? null : readDomRecipe(owned, fallback());
+    if (reading?.kind === "snapshot" && reading.items.length) {
+      unsureSince = emptySince = 0;
+      linesSeenOn = page;
+      return withSaved(reading);
+    }
+    const empty = !settling && !shows(owned.rows) && (reading?.kind === "snapshot" || (!owned.empty && emptyShown));
+    if (!empty) emptySince = 0;
+    else {
+      emptySince ||= Date.now();
+      const held = Date.now() - emptySince;
+      const believed = !owned.emptyNeedsBadge || linesSeenOn === page ||
+        (held >= emptyHold && !cartBadgeCount(owned.badge));
+      if (believed) {
+        unsureSince = 0;
+        return withSaved({ kind: "snapshot", items: [] });
+      }
+      if (held < emptyHold) { checkAgain(emptyHold - held); return null; }
+    }
+    if (document.readyState !== "complete") return null;
+    unsureSince ||= Date.now();
+    const unsure = Date.now() - unsureSince;
+    if (unsure > unsureLimit) return { kind: "attention" };
+    checkAgain(unsureLimit - unsure);
+    return null;
   }
 
   async function refetch() {
@@ -158,8 +201,12 @@ export function genericAdapter(store: WebStoreId): Adapter & { subscribe(listene
       if (canFetchCart() && now - lastFetch > freshness) void refetch();
       if (fetched) return fetched;
       const drawer = visibleCartDrawer();
-      if (!onCartPage()) savedMissingSince = 0;
+      if (!onCartPage()) { savedMissingSince = emptySince = 0; linesSeenOn = undefined; }
       if (!onCartPage() && !drawer) return null;
+      if (recipe && !("json" in recipe) && recipe.owns && onCartPage() && shows(recipe.owns)) {
+        const page = cartPageEvidence();
+        return page && readOwned(recipe, page.empty, page.pending);
+      }
       const evidence = cartPageEvidence(drawer);
       if (!evidence || evidence.pending) return null;
       // A recipe's count is known to be lines. A count found on an unknown page may be lines or units.
@@ -184,8 +231,7 @@ export function genericAdapter(store: WebStoreId): Adapter & { subscribe(listene
           recipeFailingSince ||= Date.now();
           const failing = document.readyState === "complete" ? Date.now() - recipeFailingSince : 0;
           if (failing < recipeGrace) {
-            clearTimeout(recipeCheck);
-            recipeCheck = setTimeout(notify, recipeGrace - failing + 50);
+            checkAgain(recipeGrace - failing);
             return null;
           }
         }
@@ -204,7 +250,7 @@ export function genericAdapter(store: WebStoreId): Adapter & { subscribe(listene
       // A cart page that never yields lines asks the shopper to check it instead of recording a wrong cart.
       if (document.readyState === "complete") {
         unsureSince ||= Date.now();
-        if (Date.now() - unsureSince > 6000) return { kind: "attention" };
+        if (Date.now() - unsureSince > unsureLimit) return { kind: "attention" };
       }
       return null;
     },

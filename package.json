@@ -23,6 +23,7 @@
     "test:web-stores": "node scripts/web-stores-smoke.mjs",
     "test:global-stores": "node scripts/global-stores-smoke.mjs",
     "test:temu": "node scripts/temu-smoke.mjs",
+    "test:retail": "node scripts/retail-smoke.mjs",
     "test:side-cart": "node --import tsx scripts/side-cart-smoke.mjs",
     "test:delivery": "node scripts/delivery-smoke.mjs",
     "test:live-stores": "node scripts/live-stores-probe.mjs",

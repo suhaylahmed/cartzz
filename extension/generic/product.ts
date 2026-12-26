@@ -26,8 +26,8 @@ export function isAddControl(target: Element, custom?: string | null, bareSelect
   if (custom) {
     try { if (new RegExp(custom, "i").test(label)) return control; } catch { /* fall back to the generic labels */ }
   }
-  const id = [control.getAttribute("data-testid"), control.getAttribute("data-test"), control.getAttribute("name")]
-    .find(value => value && /^(?:add-to-(?:cart|bag|basket)|addtocart)(?:[-_].*)?$/i.test(value));
+  const id = ["data-testid", "data-test", "data-auto-id", "data-at", "name", "id"].map(name => control.getAttribute(name))
+    .find(value => value && /^(?:add[-_]to[-_](?:cart|bag|basket)|addtocart)(?:[-_].*)?$/i.test(value));
   if (id || isAddLabel(label)) return control;
   if (bareAdd.test(label) && ((bareSelector && control.matches(bareSelector)) || productCard(control))) return control;
   return null;
@@ -120,7 +120,7 @@ export function openCartDrawer() {
   if (controls.length === 1 && controls[0] instanceof HTMLElement) controls[0].click();
 }
 
-const addedMessage = /\b(?:added to (?:your |the )?(?:shopping )?(?:cart|bag|basket|trolley)|item added|added successfully|successfully added|in (?:your |the )?(?:cart|bag|basket) now|zum warenkorb hinzugefügt|ajouté au panier)\b/i;
+const addedMessage = /\b(?:added to (?:your |the )?(?:shopping )?(?:cart|bag|basket|trolley)|item added|added successfully|successfully added|in (?:your |the )?(?:cart|bag|basket) now|added for (?:get it shipped|same-day delivery|(?:in-store|store) pickup)|zum warenkorb hinzugefügt|ajouté au panier)\b/i;
 
 /** A visible "Added to cart" message, toast or mini-cart. */
 export function addConfirmed() {

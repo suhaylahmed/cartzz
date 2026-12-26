@@ -43,16 +43,19 @@ export function safeKey(value: unknown) {
 const symbols: [RegExp, PriceCurrency | "$" | "¥" | "kr" | "own"][] = [
   [/\bUS\s*\$|\bUSD\b/i, "USD"], [/\b(?:C|CA|CDN)\s*\$|\bCAD\b/i, "CAD"], [/\b(?:A|AU)\s*\$|\bAUD\b/i, "AUD"], [/\bS\s*\$|\bSGD\b/i, "SGD"], [/\bHK\s*\$|\bHKD\b/i, "HKD"],
   [/NZ\$|NZD/i, "NZD"], [/R\$|BRL/i, "BRL"], [/MX\$|MXN/i, "MXN"], [/₹|\bRs\.?|\bINR\b/i, "INR"], [/£|\bGBP\b/i, "GBP"],
-  [/€|\bEUR\b/i, "EUR"], [/₽|\bRUB\b|руб/i, "RUB"], [/\bAED\b|د\.إ|\u20C3/i, "AED"], [/\bSAR\b|﷼|ر\.س/i, "SAR"], [/₩|\bKRW\b/i, "KRW"],
-  [/₺|\bTRY\b/i, "TRY"], [/zł|\bPLN\b/i, "PLN"], [/\bCHF\b/i, "CHF"], [/₪|\bILS\b/i, "ILS"], [/\bJPY\b|円/i, "JPY"],
+  [/€|\bEUR\b/i, "EUR"], [/₽|\bRUB\b|руб/i, "RUB"], [/\bAED\b|د\.إ|\u20C3/i, "AED"], [/\bSAR\b|﷼|ر\.س/i, "SAR"], [/₩|원|\bKRW\b/i, "KRW"],
+  [/₺|\bTRY\b|\bTL\b/i, "TRY"], [/Kč|\bCZK\b/i, "CZK"], [/\blei\b|\bRON\b/i, "RON"], [/zł|\bPLN\b/i, "PLN"], [/\bCHF\b/i, "CHF"], [/₪|\bILS\b/i, "ILS"], [/\bJPY\b|円/i, "JPY"],
   [/₡|\bCRC\b/i, "CRC"], [/(?:^|\s)Q\.?\s*\d|\bGTQ\b/i, "GTQ"], [/(?:^|\s)L\.?\s*\d|\bHNL\b/i, "HNL"],
-  [/\bCNY\b|RMB|元/i, "CNY"], [/₱|\bPHP\b/i, "PHP"], [/฿|\bTHB\b/i, "THB"], [/₫|\bVND\b/i, "VND"], [/\bRM\b|\bMYR\b/i, "MYR"],
+  [/\bCNY\b|RMB|元/i, "CNY"], [/₱|\bPHP\b/i, "PHP"], [/฿|\bTHB\b/i, "THB"], [/₫|đ|\bVND\b/i, "VND"], [/\bRM\b|\bMYR\b/i, "MYR"],
   [/\bRp\b|\bIDR\b/i, "IDR"], [/\bQAR\b/i, "QAR"], [/\bKWD\b/i, "KWD"], [/\bZAR\b/i, "ZAR"], [/\bEGP\b/i, "EGP"],
   [/\$/, "$"], [/¥/, "¥"], [/\bkr\b/i, "kr"],
   // A private-use glyph from a store's icon font (noon draws the new dirham sign this way) means the store's own currency.
   [/[\uE000-\uF8FF]/, "own"]
 ];
-const amountPattern = /(?:[A-Z]{2,3}\s*\$?|[CASR]\s*\$|\b[QL]\.?|[₹£€₽₩₺₪₱฿₫$¥﷼₡\u20C3\uE000-\uF8FF]|Rs\.?|RM|Rp|zł|kr|د\.إ|ر\.س)\s?-?\d[\d.,\s']*\d?|\d[\d.,\s']*\s?(?:[₹£€₽₩₺₪₱฿₫$¥₡]|zł|kr|руб\.?|[A-Z]{3}\b)/g;
+const amountPattern = /(?:[A-Z]{2,3}\s*\$?|[CASR]\s*\$|\b[QL]\.?|[₹£€₽₩₺₪₱฿₫$¥﷼₡\u20C3\uE000-\uF8FF]|Rs\.?|RM|Rp|zł|kr|د\.إ|ر\.س)\s?-?\d[\d.,\s']*\d?|\d[\d.,\s']*\s?(?:[₹£€₽₩₺₪₱฿₫$¥₡]|zł|Kč|kr|lei\b|TL\b|원|đ|руб\.?|[A-Z]{3}\b)/g;
+/** Currency marks that mean something else in other countries ("6 Ft"), so they count only where they are the money. */
+const localMarks: Partial<Record<PriceCurrency, string>> = { HUF: "Ft", PEN: "S/\\.?", KWD: "KD|د\\.ك", QAR: "QR|ر\\.ق", BHD: "BD|د\\.ب",
+  OMR: "RO|ر\\.ع", JOD: "JD|د\\.أ", SAR: "SR|ر\\.س", AED: "Dhs?|د\\.إ", ZAR: "R", EGP: "LE|ج\\.م" };
 const currencyTag = new RegExp(`\\b(?:${currencyCodes.join("|")})\\b`, "i");
 export const localizedDigits = (text: string) => text.normalize("NFKC").replace(/[٠-٩۰-۹]/g, digit => String(digit.charCodeAt(0) & 15))
   .replace(/\u066B/g, ".").replace(/\u066C/g, ",");
@@ -63,9 +66,17 @@ export type Money = { minor: number; currency: PriceCurrency };
 export function amounts(text: string | null | undefined, fallback: PriceCurrency): Money[] {
   if (!text || text.length > 600) return [];
   const found: Money[] = [];
-  for (const match of localizedDigits(text).matchAll(amountPattern)) {
+  const written = localizedDigits(text);
+  for (const match of written.matchAll(amountPattern)) {
     const money = parseMoney(match[0], fallback);
     if (money) found.push(money);
+  }
+  const mark = found.length ? undefined : localMarks[fallback];
+  if (mark) {
+    for (const [amount] of written.matchAll(new RegExp(`(?<![\\p{L}\\p{N}])(?:${mark})\\s?\\d[\\d.,\\s']*|\\d[\\d.,\\s']*\\s?(?:${mark})(?!\\p{L})`, "gu"))) {
+      const money = moneyIn(amount, fallback);
+      if (money) found.push(money);
+    }
   }
   return found;
 }
@@ -93,7 +104,9 @@ export function moneyIn(text: string, currency: PriceCurrency): Money | null {
   if (!digits) return null;
   // A lone separator before three digits is a decimal in Kuwait's or Bahrain's currency, and a thousands mark elsewhere.
   const amount = minorDigits(currency) === 3 && /^\d+[.,]\d{3}$/.test(digits) ? Number(digits.replace(",", ".")) : parseNumber(digits);
-  return amount === null || amount < 0 || amount > 10_000_000 ? null : { minor: toMinor(amount, currency), currency };
+  // The largest amount a cart line can store, whichever currency it is in.
+  const minor = amount === null ? -1 : toMinor(amount, currency);
+  return minor < 0 || minor > 1_000_000_000 ? null : { minor, currency };
 }
 
 /** Reads "1,299.00", "1.299,00", "12,99" and "1 299" as numbers. */
@@ -159,7 +172,7 @@ export function quantityFrom(text: string | null | undefined) {
   return match && +match[1] > 0 && +match[1] <= 999 ? +match[1] : null;
 }
 
-const addLabel = /^(?:\+\s*)?(?:add\s+(?:item|(?:\d{1,3}\s+(?:items?\s+)?|["“«][^"”»]{1,200}["”»]\s+)?to\s+(?:my\s+|your\s+|the\s+)?(?:shopping\s+)?(?:cart|bag|basket|trolley))|move to (?:cart|bag|basket)|in den warenkorb|ajouter (?:(?:\d{1,3} articles?|["“«][^"”»]{1,200}["”»]) )?(?:au|dans le) panier|(?:añadir|agregar) al carrito|aggiungi al carrello|adicionar ao carrinho|в корзину|أضف إلى (?:السلة|سلة التسوق|عربة التسوق)|カートに(?:入れる|追加(?:する)?)|(?:toevoegen aan|in) (?:de )?winkel(?:wagen|mand(?:je)?)|dodaj do koszyka|lägg (?:till )?i (?:varukorg(?:en)?|kundvagn(?:en)?)|(?:tilføj til|læg i) (?:indkøbs)?kurv(?:en)?|legg (?:til )?i handlekurv(?:en)?|lisää ostoskoriin|přidat do košíku|pridať do košíka|(?:hozzáadás a kosárhoz|kosárba)|adaug[ăa] [îi]n co[șş]|προσθήκη στο καλάθι|sepete ekle|장바구니(?:에)? ?(?:담기|추가)|(?:הוסף|הוספה) ל(?:עגלה|סל)|додати (?:в|до) кошика?|добави в количката|dodaj v košarico|dodaj u košaricu|į krepšelį|pievienot grozam|lisa ostukorvi|adicionar ao cesto|加入购物车|加入購物車)(?![\p{L}\p{N}])/iu;
+const addLabel = /^(?:\+\s*)?(?:add\s+(?:item|(?:\d{1,3}\s+(?:items?\s+)?|["“«][^"”»]{1,200}["”»]\s+)?to\s+(?:my\s+|your\s+|the\s+)?(?:shopping\s+)?(?:cart|bag|basket|trolley))|move to (?:cart|bag|basket)|in den warenkorb|ajouter (?:(?:\d{1,3} articles?|["“«][^"”»]{1,200}["”»]) )?(?:au|dans le) panier|(?:añadir|agregar) al carrito|aggiungi al carrello|adicionar (?:ao carrinho|à sacola)|в корзину|أضف إلى (?:السلة|سلة التسوق|عربة التسوق)|カートに(?:入れる|追加(?:する)?)|(?:toevoegen aan|in) (?:de )?winkel(?:wagen|mand(?:je)?)|dodaj do koszyka|lägg (?:till )?i (?:varukorg(?:en)?|kundvagn(?:en)?)|(?:tilføj til|læg i) (?:indkøbs)?kurv(?:en)?|legg (?:til )?i handlekurv(?:en)?|lisää ostoskoriin|přidat do košíku|pridať do košíka|(?:hozzáadás a kosárhoz|kosárba)|adaug[ăa] [îi]n co[șş]|προσθήκη στο καλάθι|sepete ekle|장바구니(?:에)? ?(?:담기|추가)|(?:הוסף|הוספה) ל(?:עגלה|סל)|додати (?:в|до) кошика?|добави в количката|dodaj v košarico|dodaj u košaricu|į krepšelį|pievienot grozam|lisa ostukorvi|adicionar ao cesto|加入购物车|加入購物車)(?![\p{L}\p{N}])/iu;
 /** Whether a control's label adds to the cart, including "Add 2 items to cart" and "Add “Mug” to cart". */
 export const isAddLabel = (label: string) => addLabel.test(label);
 

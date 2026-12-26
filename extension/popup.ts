@@ -1,5 +1,5 @@
 import { type CartStore, isWebStore, retailerName, storeBrand, storeLogo, type StoreId } from "../lib/cart";
-import { allWebStorefronts, catalogEntry, catalogStoreId, retailerRegions, type WebGroup, type WebStoreId } from "../lib/web-stores";
+import { allWebStorefronts, catalogEntry, catalogStoreId, regionalRetailerNames, regionalRetailers, retailerRegions, type RegionalRetailer, type WebGroup, type WebStoreId } from "../lib/web-stores";
 import { demo, discoveryOrigin, origin, patterns } from "./config";
 
 declare const __LOCAL_PILOT__: boolean;
@@ -11,7 +11,7 @@ const status = el("status");
 const list = el("shops");
 let view: View;
 let working = false;
-let pendingStore: CartStore | "walmart" | "target" | null = null;
+let pendingStore: CartStore | RegionalRetailer | null = null;
 
 el<HTMLAnchorElement>("dashboard").href = origin;
 el<HTMLAnchorElement>("privacy").href = origin + "/privacy";
@@ -45,7 +45,7 @@ function paint(next: View) {
     if (group) group.push(item);
     else brands.set(brand, [item]);
   }
-  const primaryGroups = demo ? [] : (["walmart", "target"] as const).map(retailer =>
+  const primaryGroups = demo ? [] : regionalRetailers.map(retailer =>
     next.stores.filter(item => retailerRegions(retailer).some(entry => catalogStoreId(entry) === item.store)));
   const groups = [...brands.values(), ...primaryGroups];
   const syncing = groups.filter(items => items.some(item => item.available && item.enabled)).length;
@@ -188,10 +188,44 @@ async function setWebStore(store: WebStoreId, on: boolean, name: string) {
   });
 }
 
+/** A store with sites in many countries: one switch, with a link to each country's cart inside. */
+function primaryRow(id: RegionalRetailer, name: string) {
+  const row = document.createElement("div");
+  row.className = "primary-store";
+  const details = document.createElement("details");
+  const summary = document.createElement("summary");
+  const info = document.createElement("span");
+  info.className = "retailer-info";
+  const title = document.createElement("strong");
+  title.textContent = name;
+  const state = document.createElement("span");
+  state.className = "state";
+  state.id = id + "-status";
+  info.append(title, state);
+  summary.append(logoFor(catalogStoreId(retailerRegions(id)[0]), name), info);
+  const regions = document.createElement("ul");
+  regions.id = id + "-regions";
+  details.append(summary, regions);
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "switch retailer-switch";
+  toggle.id = id + "-switch";
+  toggle.dataset.store = id;
+  toggle.setAttribute("role", "switch");
+  toggle.setAttribute("aria-label", name);
+  toggle.setAttribute("aria-describedby", state.id);
+  row.append(details, toggle);
+  return row;
+}
+
 function paintPrimary(next: View) {
   const primary = el("primary-stores");
   primary.hidden = demo;
-  for (const [id, name] of [["walmart", "Walmart"], ["target", "Target"]] as const) {
+  if (!primary.childElementCount) {
+    primary.append(...regionalRetailers.map(id => primaryRow(id, regionalRetailerNames[id])));
+  }
+  for (const id of regionalRetailers) {
+    const name = regionalRetailerNames[id];
     const stores = retailerRegions(id);
     const sources = stores.map(entry => next.stores.find(store => store.store === catalogStoreId(entry)));
     const available = sources.filter(source => source?.available);

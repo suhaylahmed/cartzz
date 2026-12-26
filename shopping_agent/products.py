@@ -209,6 +209,12 @@ def profile(target, plan, mode):
             "preferred": {k: v for k, v in attributes.items() if k not in required}}
 
 
+def same_connection(value, text):
+    """Bluetooth is wireless, whichever of the two words (or version, "Bluetooth 5.3") each side uses."""
+    wireless = r"\b(?:wireless|bluetooth)\b"
+    return bool(re.search(wireless, value, re.I) and re.search(wireless, text, re.I))
+
+
 def assess_similar(target, selected, named, same_model, same_type, page_type):
     """A substitute has to be the same kind of thing for the same person. Everything else is a note, not a veto."""
     missing, differences, matched = [], [], []
@@ -225,8 +231,8 @@ def assess_similar(target, selected, named, same_model, same_type, page_type):
             else:
                 differences.append(f"Check that it's {value.casefold().removesuffix(chr(39) + 's')}'s")
             continue
-        if contains(selected, value) or field in READER_FIELDS and contains(page_type, value) or (field == "connection" and value.casefold() == "wireless"
-                                         and re.search(r"\bbluetooth\b", selected, re.I)):
+        if contains(selected, value) or field in READER_FIELDS and contains(page_type, value) or (
+                field == "connection" and same_connection(value, selected)):
             matched.append(value)
             continue
         alternative = attrs.get(field)
@@ -312,7 +318,7 @@ def assess(target, selected, named, mode, profile_data, same_model, same_type=Fa
         if contains(selected, value) or field in READER_FIELDS and contains(page_type, value):
             matched.append(value)
             continue
-        if field == "connection" and value.casefold() == "wireless" and re.search(r"\bbluetooth\b", selected, re.I):
+        if field == "connection" and same_connection(value, selected):
             matched.append(value)
             continue
         alternative = attrs.get(field)

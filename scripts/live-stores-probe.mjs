@@ -50,7 +50,7 @@ const plans = {
   "web:bigbasket.com": { search: "https://www.bigbasket.com/ps/?q=salt", product: /\/pd\/\d/ },
   "web:walmart.com": { search: "https://www.walmart.com/search?q=water+bottle", product: /\/ip\// },
   "web:target.com": { search: "https://www.target.com/s?searchTerm=water+bottle", product: /\/p\/.*\/-\/A-\d/ },
-  "web:bestbuy.com": { search: "https://www.bestbuy.com/site/searchpage.jsp?st=usb+cable&intl=nosplash", product: /\/site\/.*skuId=|\.p\?skuId=/ },
+  "web:bestbuy.com": { search: "https://www.bestbuy.com/site/searchpage.jsp?st=usb+cable&intl=nosplash", product: /\/product\/.+\/sku\/\d+|\.p\?skuId=/ },
   "web:etsy.com": { search: "https://www.etsy.com/search?q=mug", product: /\/listing\/\d/ },
   "web:aliexpress.com": { search: "https://www.aliexpress.com/w/wholesale-usb-cable.html", product: /\/item\/\d/ },
   "web:shein.com": { search: "https://us.shein.com/pdsearch/water%20bottle/", product: /-p-\d+\.html/ },

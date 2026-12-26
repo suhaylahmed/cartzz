@@ -47,26 +47,7 @@
       <p class="lede">Supported stores start on. Pause any store here. Cartzz also syncs Myntra wishlist changes.</p>
       <button type="button" id="sync-carts" class="secondary wide">Sync enabled carts</button>
       <ul id="shops" aria-label="Stores"></ul>
-      <div id="primary-stores">
-        <div class="primary-store">
-          <details>
-            <summary><img class="retailer-logo" src="retailers/web-walmart.com.png" alt="">
-              <span class="retailer-info"><strong>Walmart</strong><span id="walmart-status" class="state"></span></span></summary>
-            <ul id="walmart-regions"></ul>
-          </details>
-          <button type="button" class="switch retailer-switch" id="walmart-switch" data-store="walmart"
-            role="switch" aria-label="Walmart" aria-describedby="walmart-status" aria-checked="false" disabled></button>
-        </div>
-        <div class="primary-store">
-          <details>
-            <summary><img class="retailer-logo" src="retailers/web-target.com.png" alt="">
-              <span class="retailer-info"><strong>Target</strong><span id="target-status" class="state"></span></span></summary>
-            <ul id="target-regions"></ul>
-          </details>
-          <button type="button" class="switch retailer-switch" id="target-switch" data-store="target"
-            role="switch" aria-label="Target" aria-describedby="target-status" aria-checked="false" disabled></button>
-        </div>
-      </div>
+      <div id="primary-stores"></div>
       <h2 id="mine-title" class="list-title" hidden>Your other stores</h2>
       <ul id="web-mine" aria-labelledby="mine-title" hidden></ul>
       <details id="popular-wrap" class="popular">
