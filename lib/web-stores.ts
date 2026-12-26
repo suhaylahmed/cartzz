@@ -252,7 +252,8 @@ export const webCatalog: WebCatalogEntry[] = [
 
 export const currencyCodes = ["INR", "USD", "RUB", "EUR", "GBP", "AED", "SAR", "QAR", "KWD", "BHD", "OMR", "JPY", "CNY", "HKD",
   "TWD", "KRW", "SGD", "MYR", "IDR", "THB", "PHP", "VND", "AUD", "NZD", "CAD", "MXN", "BRL", "ARS", "CLP", "COP", "CRC", "GTQ", "HNL", "NIO", "CHF", "SEK",
-  "NOK", "DKK", "PLN", "CZK", "HUF", "TRY", "ILS", "EGP", "ZAR", "NGN", "KES", "PKR", "BDT", "LKR", "NPR", "UAH"] as const;
+  "NOK", "DKK", "PLN", "CZK", "HUF", "TRY", "ILS", "EGP", "ZAR", "NGN", "KES", "PKR", "BDT", "LKR", "NPR", "UAH",
+  "RON", "ISK", "GEL", "KZT", "JOD", "MAD", "MUR", "PEN"] as const;
 
 type CurrencyCode = typeof currencyCodes[number];
 const marketCurrencies: Record<string, CurrencyCode> = {
@@ -263,7 +264,8 @@ const marketCurrencies: Record<string, CurrencyCode> = {
   ch: "CHF", se: "SEK", no: "NOK", dk: "DKK", pl: "PLN", cz: "CZK", hu: "HUF", tr: "TRY", ua: "UAH", ru: "RUB",
   in: "INR", cn: "CNY", hk: "HKD", jp: "JPY", kr: "KRW", tw: "TWD", sg: "SGD", my: "MYR", id: "IDR", th: "THB",
   ph: "PHP", vn: "VND", au: "AUD", nz: "NZD", ae: "AED", sa: "SAR", eg: "EGP", za: "ZAR", il: "ILS", qa: "QAR",
-  kw: "KWD", bh: "BHD", om: "OMR", ng: "NGN", ke: "KES", pk: "PKR", bd: "BDT", lk: "LKR", np: "NPR"
+  kw: "KWD", bh: "BHD", om: "OMR", ng: "NGN", ke: "KES", pk: "PKR", bd: "BDT", lk: "LKR", np: "NPR",
+  bg: "EUR", cy: "EUR", mt: "EUR", ro: "RON", is: "ISK", ge: "GEL", kz: "KZT", jo: "JOD", ma: "MAD", mu: "MUR", pe: "PEN"
 };
 
 export function marketCurrency(market: string | undefined) {
@@ -309,8 +311,6 @@ const sharedStorefronts: Record<string, SharedStorefront> = {
     cart: market => `https://${market === "gb" ? "uk" : market}.shein.com/cart` },
   "noon.com": { name: "noon", logo: "web-noon.com", defaultMarket: "ae", source: "path",
     cart: market => `https://www.noon.com/${({ ae: "uae", sa: "saudi", eg: "egypt" } as Record<string, string>)[market]}-en/cart/` },
-  "temu.com": { name: "Temu", logo: "temu", defaultMarket: "us", source: "path",
-    cart: market => `https://www.temu.com/${market}/shopping_cart.html` },
   "desertcart.com": { name: "Desertcart", logo: "desertcart", defaultMarket: "us", source: "host",
     cart: market => market === "ca" ? "https://canada.desertcart.com/#cartfolio-cart" : "https://www.desertcart.com/#cartfolio-cart" }
 };

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { myntraBagKey, type Item, type Observation } from "../lib/cart";
+import { cartTotals } from "../lib/money";
 import { applyObservation, approvePairing, dashboard, deviceState, digest, disconnect, enableDefaultStores,
   history, setConsent, startPairing } from "../server/repository";
 import { database } from "../server/db";
@@ -140,6 +141,27 @@ test("keeps the last confirmed Myntra quantity and price until the next complete
   assert.equal(cart?.attention, true);
   assert.equal((await applyObservation(token, { ...frame, id: randomUUID(), sequence: 3, kind: "snapshot", items: [] })).status, "stale");
   assert.equal((await history(user, "myntra")).entries.length, 0);
+});
+
+test("keeps each Temu region's own currency in the one Temu cart", async () => {
+  const user = randomUUID();
+  const token = digest(user);
+  const pairing = await startPairing(digest(token), digest(code), "temu-regions");
+  await approvePairing(user, pairing.id, code);
+  const { revision } = await setConsent("temu", true, { token });
+  const line: Item = { ...item, key: "606767459175942:109548241213606", variant: null, quantity: 1, pricePaise: 266, delivery: null,
+    url: "https://www.temu.com/goods.html?goods_id=606767459175942&sku_id=109548241213606" };
+  let sequence = 0;
+  // The first reading is what an older extension saved for a Canadian cart.
+  for (const [priceCurrency, pricePaise] of [["USD", 266], ["CAD", 266], ["KWD", 1250], ["JPY", 398], ["RON", 999]] as const) {
+    await applyObservation(token, { id: randomUUID(), store: "temu", revision, sequence: ++sequence, documentStartedAt: 1_000_000 + sequence,
+      capturedAt: new Date().toISOString(), kind: "snapshot", items: [{ ...line, priceCurrency, pricePaise }] });
+    // These fixtures' dashboard lists only the core stores, so the saved cart is read directly.
+    const { rows: [saved] } = await (await database()).query<{ items: Item[] }>("select items from cartfolio.carts where user_id = $1 and store = 'temu'", [user]);
+    assert.deepEqual(saved.items.map(item => [item.pricePaise, item.priceCurrency]), [[pricePaise, priceCurrency]]);
+    assert.deepEqual(cartTotals([{ store: "temu", items: saved.items }]).subtotal, [{ currency: priceCurrency, amount: pricePaise }]);
+  }
+  assert.equal((await history(user, "temu")).entries.length, 0);
 });
 
 test("adds a product page's delivery estimate to the matching cart line and keeps it", async () => {

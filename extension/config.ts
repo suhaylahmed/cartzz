@@ -1,5 +1,5 @@
-import { type CartStore, coreStoreIds, cultureCircleCart, desertcartCart, isAmazonStore, isWebStore, storeIds, storePermissionPatterns, storefrontHosts, stores, type StoreId } from "../lib/cart";
-import { catalogEntry, registrableDomain, webDomain, webMarket, webPermissionPatterns, webStoreFor, type WebStoreId } from "../lib/web-stores";
+import { type CartStore, coreStoreIds, cultureCircleCart, desertcartCart, isAmazonStore, isWebStore, storeIds, storePermissionPatterns, storefrontHosts, stores, temuRegion, type StoreId } from "../lib/cart";
+import { catalogEntry, registrableDomain, webDomain, webPermissionPatterns, webStoreFor, type WebStoreId } from "../lib/web-stores";
 
 declare const __APP_ORIGIN__: string;
 declare const __DEMO__: boolean;
@@ -25,7 +25,7 @@ export function webStore(url: string): WebStoreId | undefined {
   if (new URL(url).origin === origin) return undefined;
   const domain = webDomain(store);
   if (domain === "swiggy.com" && !/^\/instamart(?:\/|$)/i.test(new URL(url).pathname)) return undefined;
-  return !dedicatedDomains.has(domain) || domain === "puma.com" || (domain === "temu.com" && webMarket(store)) ? store : undefined;
+  return !dedicatedDomains.has(domain) || domain === "puma.com" ? store : undefined;
 }
 
 export function dedicatedStoreFor(url: string): StoreId | undefined {
@@ -34,10 +34,6 @@ export function dedicatedStoreFor(url: string): StoreId | undefined {
     if (demo) return coreStoreIds.find(store => parsed.origin === origin &&
       (parsed.pathname === "/demo/" + store || parsed.pathname.startsWith("/demo/" + store + "/")));
     if (parsed.protocol !== "https:" || parsed.port || parsed.username || parsed.password) return undefined;
-    if (parsed.hostname === "www.temu.com" || parsed.hostname === "temu.com") {
-      const regional = webStoreFor(url);
-      if (regional && webMarket(regional)) return undefined;
-    }
     if (isReebokCart(parsed)) return "reebok";
     if (parsed.hostname === stores.ebay.cartHost && parsed.pathname === "/") return "ebay";
     return storeIds.find(store => storefrontHosts(store).includes(parsed.hostname));
@@ -71,7 +67,7 @@ export function frameCartPatterns(store: ReaderStore) {
   const config = stores[store];
   const path = config.cart.split("?")[0];
   const hosts = "cartHost" in config ? [config.cartHost] : storefrontHosts(store);
-  const paths = isAmazonStore(store) ? [path, "/cart"] : [path];
+  const paths = isAmazonStore(store) ? [path, "/cart"] : store === "temu" ? [path, "/*" + path] : [path];
   return paths.flatMap(cartPath => hosts.map(host => "https://" + host + cartPath + "*"));
 }
 
@@ -86,6 +82,9 @@ export function isReaderStore(store: CartStore | undefined): store is ReaderStor
 
 // Paths that are a cart on most shops. A recipe or catalog entry can name a store's own path.
 export const genericCartPath = /(?:^|\/)(?:cart|carts|bag|basket|trolley|viewcart|shoppingcart|shopping[-_]cart|shopping-bag|shoppingbag|my-cart|mycart|panier|warenkorb|carrito|carrello|carrinho|winkelwagen|koszyk|korzina)(?:\/|\.html?|\.php|\.aspx|$)|\/checkout\/cart|CheckoutCartDisplayView/i;
+
+// Temu opens the same address in every country and keeps the region in the session. A region can also lead the path.
+const temuCartPath = new RegExp("^" + temuRegion + "/shopping_cart\\.html$", "i");
 
 const amazonCartPath = /^\/(?:gp\/cart\/view\.html|cart)\/?$/;
 
@@ -114,7 +113,7 @@ export function cartReaderStore(url: string): ReaderStore | undefined {
   if (isAmazonStore(store) && amazonCartPath.test(path)) return store;
   if ((store === "flipkart" || store === "shopsy") && /^\/viewcart\/?$/.test(path)) return store;
   if (store === "meesho" && /^\/mcheckout\/cart\/?$/.test(path)) return store;
-  if (store === "temu" && path === stores.temu.cart) return store;
+  if (store === "temu" && temuCartPath.test(path)) return store;
   if (store === "ebay" && parsed.hostname === stores.ebay.cartHost && path === "/") return store;
   if (store === "ozon" && /^\/cart\/?$/.test(path)) return store;
   if (store === "myntra" && /^\/checkout\/cart\/?$/.test(path)) return store;

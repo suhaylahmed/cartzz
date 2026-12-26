@@ -13,6 +13,8 @@ export type MarketplaceStore = typeof marketplaceStoreIds[number];
 export const storeIds = [...coreStoreIds, ...athleticStoreIds, "culture-circle", ...marketplaceStoreIds] as const;
 export const cultureCircleCart = "/shop#cartfolio-cart";
 export const desertcartCart = "/#cartfolio-cart";
+/** The region and language that can lead a Temu path, as in /ca, /ca-fr or /ph-fil. The United States has none. */
+export const temuRegion = "(?:/[a-z]{2}(?:-[a-z]{2,3})?)?";
 export const storeId = z.enum(storeIds);
 export type StoreId = z.infer<typeof storeId>;
 /** Any cart Cartzz can hold: a store with a dedicated adapter, or a web store read by the generic engine. */
@@ -35,7 +37,7 @@ export const stores = {
   ozon: { name: "Ozon", host: "www.ozon.ru", cart: "/cart" },
   desertcart: { name: "Desertcart India", host: "www.desertcart.in", cart: desertcartCart },
   meesho: { name: "Meesho", host: "www.meesho.com", cart: "/mcheckout/cart" },
-  temu: { name: "Temu US", host: "www.temu.com", cart: "/shopping_cart.html" },
+  temu: { name: "Temu", host: "www.temu.com", cart: "/shopping_cart.html" },
   "amazon-uk": { name: "Amazon", host: "www.amazon.co.uk", cart: "/gp/cart/view.html" },
   "amazon-de": { name: "Amazon", host: "www.amazon.de", cart: "/gp/cart/view.html" },
   "amazon-ae": { name: "Amazon", host: "www.amazon.ae", cart: "/gp/cart/view.html" },
@@ -54,7 +56,9 @@ export function storeCurrency(store: CartStore, items?: readonly Pick<Item, "pri
     const known = priceCurrency.safeParse(catalogEntry(store)?.currency);
     return items?.find(item => item.priceCurrency)?.priceCurrency ?? (known.success ? known.data : storefrontCurrency(store) ?? "INR");
   }
-  if (store === "amazon-us" || store === "ebay" || store === "temu") return "USD";
+  // One Temu cart serves every region, so its lines say which currency they use.
+  if (store === "temu") return items?.find(item => item.priceCurrency)?.priceCurrency ?? "USD";
+  if (store === "amazon-us" || store === "ebay") return "USD";
   if (store === "amazon-uk") return "GBP";
   if (store === "amazon-de") return "EUR";
   if (store === "amazon-ae") return "AED";
@@ -245,7 +249,7 @@ export function productUrl(input: string | null, store: CartStore, demoOrigin?: 
       ozon: /^\/product\/(?:[a-z0-9%_.-]+-)?(\d{5,20})\/?$/i,
       desertcart: /^\/products\/(\d{5,20})-[a-z0-9%_.-]+\/?$/i,
       meesho: /^\/[a-z0-9%-]+\/p\/[a-z0-9]+\/?$/i,
-      temu: /^\/(?:goods\.html|[a-z0-9%-]+-g-(\d{10,18})\.html)$/i
+      temu: new RegExp("^" + temuRegion + "/(?:goods\\.html|[^/]+-g-(\\d{10,18})\\.html)$", "i")
     };
     const match = url.pathname.match(productPaths[store]);
     if (!match) return null;
@@ -344,7 +348,9 @@ export function marketTimeZone(market: string) {
  * store's country's; otherwise the country's main zone, for a computer set to another country's clock.
  */
 export function storeTimeZone(store: CartStore, own = Intl.DateTimeFormat().resolvedOptions().timeZone, now = new Date()) {
-  const market = isWebStore(store) ? storeMarket(store) : store === "ebay" || store === "temu" ? "us" : store === "ozon" ? "ru"
+  // Temu's pages and cart are shared by all its regions, so nothing here names the country.
+  if (store === "temu") return own;
+  const market = isWebStore(store) ? storeMarket(store) : store === "ebay" ? "us" : store === "ozon" ? "ru"
     : isAmazonStore(store) && store !== "amazon" ? store.slice(7).replace("uk", "gb") : "in";
   const zones = market ? marketZones[market] : undefined;
   if (!zones) return own;
@@ -388,7 +394,7 @@ export function productImageUrl(input: string | null | undefined, store: CartSto
       ozon: /^(?:ir-\d+\.)?ozone\.ru$/,
       desertcart: /^(?:m\.media-amazon\.com|images\.desertcart\.com)$/,
       meesho: /^images\.meesho\.com$/,
-      temu: /^(?:img|img-2|img-us)\.kwcdn\.com$/
+      temu: /^img(?:-[a-z0-9]{1,8})?\.kwcdn\.com$/
     };
     if (!hosts[store].test(url.hostname)) return null;
     if (store === "meesho" && !url.pathname.startsWith("/images/products/")) return null;

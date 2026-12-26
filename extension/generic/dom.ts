@@ -1,5 +1,5 @@
 import { priceCurrency, type PriceCurrency } from "../../lib/cart";
-import { currencyCodes, toMinor } from "../../lib/web-stores";
+import { currencyCodes, minorDigits, toMinor } from "../../lib/web-stores";
 
 export function visible(node: Element | null): node is HTMLElement {
   if (!(node instanceof HTMLElement) || !node.getClientRects().length) return false;
@@ -54,7 +54,7 @@ const symbols: [RegExp, PriceCurrency | "$" | "¥" | "kr" | "own"][] = [
 ];
 const amountPattern = /(?:[A-Z]{2,3}\s*\$?|[CASR]\s*\$|\b[QL]\.?|[₹£€₽₩₺₪₱฿₫$¥﷼₡\u20C3\uE000-\uF8FF]|Rs\.?|RM|Rp|zł|kr|د\.إ|ر\.س)\s?-?\d[\d.,\s']*\d?|\d[\d.,\s']*\s?(?:[₹£€₽₩₺₪₱฿₫$¥₡]|zł|kr|руб\.?|[A-Z]{3}\b)/g;
 const currencyTag = new RegExp(`\\b(?:${currencyCodes.join("|")})\\b`, "i");
-const localizedDigits = (text: string) => text.normalize("NFKC").replace(/[٠-٩۰-۹]/g, digit => String(digit.charCodeAt(0) & 15))
+export const localizedDigits = (text: string) => text.normalize("NFKC").replace(/[٠-٩۰-۹]/g, digit => String(digit.charCodeAt(0) & 15))
   .replace(/\u066B/g, ".").replace(/\u066C/g, ",");
 
 export type Money = { minor: number; currency: PriceCurrency };
@@ -83,9 +83,16 @@ export function parseMoney(text: string, fallback: PriceCurrency): Money | null 
     : symbol === "own" ? fallback
     : symbol === "kr" ? (["SEK", "NOK", "DKK"].includes(fallback) ? fallback : "SEK")
     : symbol ?? fallback);
-  const digits = text.replace(/[^\d.,']/g, "").replace(/'/g, "");
-  if (!/\d/.test(digits)) return null;
-  const amount = parseNumber(digits);
+  return moneyIn(text, currency);
+}
+
+/** The amount written in a text whose currency is already known. */
+export function moneyIn(text: string, currency: PriceCurrency): Money | null {
+  // Dots inside a written symbol, as in "S/." or "د.إ", are not part of the number.
+  const digits = localizedDigits(text).match(/\d[\d\s.,'’]*/)?.[0].replace(/[\s'’]/g, "").replace(/[.,]+$/, "");
+  if (!digits) return null;
+  // A lone separator before three digits is a decimal in Kuwait's or Bahrain's currency, and a thousands mark elsewhere.
+  const amount = minorDigits(currency) === 3 && /^\d+[.,]\d{3}$/.test(digits) ? Number(digits.replace(",", ".")) : parseNumber(digits);
   return amount === null || amount < 0 || amount > 10_000_000 ? null : { minor: toMinor(amount, currency), currency };
 }
 
@@ -152,7 +159,7 @@ export function quantityFrom(text: string | null | undefined) {
   return match && +match[1] > 0 && +match[1] <= 999 ? +match[1] : null;
 }
 
-const addLabel = /^(?:\+\s*)?(?:add\s+(?:item|(?:\d{1,3}\s+(?:items?\s+)?|["“«][^"”»]{1,200}["”»]\s+)?to\s+(?:my\s+|your\s+|the\s+)?(?:shopping\s+)?(?:cart|bag|basket|trolley))|move to (?:cart|bag|basket)|in den warenkorb|ajouter (?:(?:\d{1,3} articles?|["“«][^"”»]{1,200}["”»]) )?(?:au|dans le) panier|(?:añadir|agregar) al carrito|aggiungi al carrello|adicionar ao carrinho|в корзину|أضف إلى السلة|カートに入れる)(?![\p{L}\p{N}])/iu;
+const addLabel = /^(?:\+\s*)?(?:add\s+(?:item|(?:\d{1,3}\s+(?:items?\s+)?|["“«][^"”»]{1,200}["”»]\s+)?to\s+(?:my\s+|your\s+|the\s+)?(?:shopping\s+)?(?:cart|bag|basket|trolley))|move to (?:cart|bag|basket)|in den warenkorb|ajouter (?:(?:\d{1,3} articles?|["“«][^"”»]{1,200}["”»]) )?(?:au|dans le) panier|(?:añadir|agregar) al carrito|aggiungi al carrello|adicionar ao carrinho|в корзину|أضف إلى (?:السلة|سلة التسوق|عربة التسوق)|カートに(?:入れる|追加(?:する)?)|(?:toevoegen aan|in) (?:de )?winkel(?:wagen|mand(?:je)?)|dodaj do koszyka|lägg (?:till )?i (?:varukorg(?:en)?|kundvagn(?:en)?)|(?:tilføj til|læg i) (?:indkøbs)?kurv(?:en)?|legg (?:til )?i handlekurv(?:en)?|lisää ostoskoriin|přidat do košíku|pridať do košíka|(?:hozzáadás a kosárhoz|kosárba)|adaug[ăa] [îi]n co[șş]|προσθήκη στο καλάθι|sepete ekle|장바구니(?:에)? ?(?:담기|추가)|(?:הוסף|הוספה) ל(?:עגלה|סל)|додати (?:в|до) кошика?|добави в количката|dodaj v košarico|dodaj u košaricu|į krepšelį|pievienot grozam|lisa ostukorvi|adicionar ao cesto|加入购物车|加入購物車)(?![\p{L}\p{N}])/iu;
 /** Whether a control's label adds to the cart, including "Add 2 items to cart" and "Add “Mug” to cart". */
 export const isAddLabel = (label: string) => addLabel.test(label);
 

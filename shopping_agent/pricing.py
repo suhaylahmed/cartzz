@@ -30,9 +30,9 @@ MARKET_MARKERS = {"USD": r"\b(?:US\s*\$|USD\b\s*\$?)", "CAD": r"\b(?:CA\s*\$|CAD
 
 def minor_digits(currency):
     """Keep in step with the dashboard's Intl currency formatting."""
-    if currency in {"JPY", "KRW", "VND", "CLP"}:
+    if currency in {"JPY", "KRW", "VND", "CLP", "ISK"}:
         return 0
-    return 3 if currency in {"KWD", "BHD", "OMR"} else 2
+    return 3 if currency in {"KWD", "BHD", "OMR", "JOD"} else 2
 
 
 def minor_factor(currency):

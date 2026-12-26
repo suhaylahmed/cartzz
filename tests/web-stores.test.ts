@@ -4,8 +4,9 @@ import { access } from "node:fs/promises";
 import { test } from "node:test";
 import { amazonStoreIds, cartStore, observationSchema, productImageUrl, productUrl, retailerName, storeCurrency, storeIds, storeLogo, storeLogoForUrl, type Observation, type CartStore } from "../lib/cart";
 import { cartTotals, formatMoney } from "../lib/money";
-import { allWebStorefronts, catalogStoreId, cleanStoreName, isWebStore, maxWebStores, minorDigits, recipeSchema, registrableDomain, webCartUrl, webImageUrl, webProductUrl, webStoreFor } from "../lib/web-stores";
-import { amounts, isAddLabel, parseMoney, parseNumber } from "../extension/generic/dom";
+import { allWebStorefronts, catalogStoreId, cleanStoreName, isWebStore, marketCurrency, maxWebStores, minorDigits, recipeSchema, registrableDomain, webCartUrl, webImageUrl, webProductUrl, webStoreFor } from "../lib/web-stores";
+import { amounts, isAddLabel, moneyIn, parseMoney, parseNumber } from "../extension/generic/dom";
+import { emptyCart } from "../extension/generic/heuristic";
 import { mapPlatformCart } from "../extension/generic/platforms";
 import { mapJsonRecipe } from "../extension/generic/recipe";
 import { bundledRecipe } from "../extension/recipes";
@@ -88,6 +89,49 @@ test("connects every catalog and dedicated cart to the extension reader", async 
   assert.equal(storeFor("https://www.swiggy.com/restaurants/example"), undefined);
 });
 
+// Every region Temu lists on its Canadian home page (December 2026).
+const temuRegions = ("us-es ca ca-fr au nz mx mx-en uk it-en it nl-en nl es es-en de-en de fr-en fr at at-en be be-fr be-nl pt-en pt pl-en pl se-en se " +
+  "ch ch-fr ch-en ie gr-en fi-en sk-en lu lu-de si-en ee-en lv-en ro-en cy-en cz-en jp-en kr-en bg-en lu-fr jp kr dk-en hu-en hr-en lt-en no-en cl cz " +
+  "il-en ph my-en gr cy-el sa sa-en ae-ar ae kw-ar kw qa qa-ar bh bh-ar om-en om jo-en jo ch-it il mt ro dk fi sk no hu si lt hr bg lv ee us-pt us-ru " +
+  "us-fr uk-pl uk-ro de-ar de-ru de-ro de-tr nl-tr pl-uk ch-tr ch-pt cy-ru cy-tr il-ru il-ar za-zu za cz-uk ro-hu bg-tr be-tr at-ar at-tr fi-sv sk-hu " +
+  "si-hr lt-ru ee-ru lv-ru lu-pt co ge-en ge-ru ua-en is-en kz-en ma-en mu mu-fr ma ua de-uk ph-fil de-pl nl-ar ma-ar kz-ru uk-ru ma-es pe de-hr de-it").split(" ");
+
+test("reads Temu in every region as one store", async () => {
+  Object.assign(globalThis, { __APP_ORIGIN__: "https://cartzz.example", __DEMO__: false });
+  const { cartReaderStore, frameCartPatterns, patterns, storeFor } = await import("../extension/config");
+  assert.equal(retailerName("temu"), "Temu");
+  for (const region of ["", ...temuRegions.map(region => "/" + region)]) {
+    const site = "https://www.temu.com" + region;
+    assert.equal(storeFor(site + "/"), "temu", region);
+    assert.equal(cartReaderStore(site + "/shopping_cart.html"), "temu", region);
+    assert.equal(cartReaderStore(site + "/shopping_cart.html?refer_page_name=home"), "temu", region);
+    assert.equal(cartReaderStore(site + "/bgn_verification.html"), undefined, region);
+    assert.equal(productUrl(site + "/a-lamp-g-601099512345678.html?_x_sessn_id=abc", "temu"), "https://www.temu.com/goods.html?goods_id=601099512345678", region);
+    assert.equal(productUrl(site + "/goods.html?goods_id=601099512345678&sku_id=17592186044416", "temu"),
+      "https://www.temu.com/goods.html?goods_id=601099512345678&sku_id=17592186044416", region);
+    const market = region.slice(1, 3);
+    if (market) assert.ok(marketCurrency(market), "a currency for " + region);
+  }
+  assert.ok(patterns("temu").includes("https://www.temu.com/*"));
+  assert.ok(frameCartPatterns("temu").includes("https://www.temu.com/*/shopping_cart.html*"));
+  assert.equal(cartReaderStore("https://www.temu.com/ca/shopping_cart.html/other"), undefined);
+  assert.equal(storeFor("https://www.temu.com.example.com/ca/shopping_cart.html"), "web:example.com");
+  assert.equal(productUrl("https://www.temu.com/ca/deals/a-lamp-g-601099512345678.html", "temu"), null);
+  assert.equal(productImageUrl("https://img-eu.kwcdn.com/product/lamp.jpg?imageView2=2", "temu"), "https://img-eu.kwcdn.com/product/lamp.jpg");
+  assert.equal(productImageUrl("https://img.kwcdn.com.example.com/product/lamp.jpg", "temu"), null);
+  assert.equal(storeCurrency("temu"), "USD");
+  assert.equal(storeCurrency("temu", [{ priceCurrency: "CAD" }]), "CAD");
+});
+
+test("recognises adds and empty carts in the languages of Temu's regions", () => {
+  for (const label of ["In winkelwagen", "Dodaj do koszyka", "Lägg i varukorgen", "Læg i kurv", "Legg i handlekurven", "Lisää ostoskoriin", "Přidat do košíku",
+    "Kosárba", "Adaugă în coș", "Προσθήκη στο καλάθι", "Sepete ekle", "장바구니에 담기", "カートに追加", "הוסף לעגלה", "أضف إلى عربة التسوق"]) assert.ok(isAddLabel(label), label);
+  for (const text of ["Your shopping cart is empty", "Votre panier est vide", "Je winkelwagen is leeg", "Twój koszyk jest pusty", "Din varukorg är tom", "Din kurv er tom",
+    "Handlekurven er tom", "Ostoskorisi on tyhjä", "Váš košík je prázdný", "A kosarad üres", "Coșul tău este gol", "Το καλάθι σας είναι άδειο", "Sepetiniz boş",
+    "장바구니가 비어 있습니다", "カートは空です", "העגלה שלך ריקה", "عربة التسوق فارغة"]) assert.ok(emptyCart.test(text), text);
+  for (const text of ["Shopping cart", "Panier", "Koszyk", "Empty the bin"]) assert.ok(!emptyCart.test(text), text);
+});
+
 test("bundles one cart recipe for every country of a store", () => {
   for (const store of ["web:ikea.com", "web:ikea.com~ca", "web:ikea.com~us", "web:aliexpress.com", "web:aliexpress.us", "web:etsy.com"] as const) {
     assert.ok(recipeSchema.safeParse(bundledRecipe(store)).success, store);
@@ -157,6 +201,18 @@ test("reads money in many currencies and number styles", () => {
   assert.equal(storeCurrency("amazon-uk"), "GBP");
   assert.equal(storeCurrency("web:noon.com"), "AED");
   assert.equal(storeCurrency("web:unknown-shop.com", [{ priceCurrency: "EUR" }]), "EUR");
+});
+
+test("reads an amount once its currency is known", () => {
+  assert.deepEqual(moneyIn("CA$2.66", "CAD"), { minor: 266, currency: "CAD" });
+  assert.deepEqual(moneyIn("S/.12.90", "PEN"), { minor: 1290, currency: "PEN" });
+  assert.deepEqual(moneyIn("1 299,50 Kč", "CZK"), { minor: 129950, currency: "CZK" });
+  assert.deepEqual(moneyIn("1.299 kr", "ISK"), { minor: 1299, currency: "ISK" });
+  assert.deepEqual(moneyIn("CHF 1’299.90", "CHF"), { minor: 129990, currency: "CHF" });
+  assert.deepEqual(moneyIn("1.250 د.ك", "KWD"), { minor: 1250, currency: "KWD" });
+  assert.deepEqual(moneyIn("12,345.500 BD", "BHD"), { minor: 12345500, currency: "BHD" });
+  assert.deepEqual(parseMoney("KWD 2.450", "KWD"), { minor: 2450, currency: "KWD" });
+  assert.deepEqual(parseMoney("€1.299", "EUR"), { minor: 129900, currency: "EUR" });
 });
 
 test("maps platform cart JSON to cart lines", () => {

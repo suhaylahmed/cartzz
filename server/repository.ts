@@ -292,7 +292,8 @@ export async function applyObservation(token: string, observation: Observation) 
     const savedDates = validDates(row.wishlisted ?? []);
     // Amazon's overseas stores show prices in the shopper's own currency when they browse from abroad (an Indian
     // shopper on Amazon UK sees INR), so a line that states its currency keeps it.
-    const ownCurrency = isWebStore(store) || (isAmazonStore(store) && store !== "amazon");
+    // Temu has one cart for all its regions.
+    const ownCurrency = isWebStore(store) || store === "temu" || (isAmazonStore(store) && store !== "amazon");
     const clean = ({ deliveryEstimated, ...line }: Item, dates = cartDates) => ownCurrency ? {
       // A web store states each line's currency, which can differ by region (for example noon in AED or SAR).
       ...line, url: productUrl(line.url, store), imageUrl: productImageUrl(line.imageUrl, store),

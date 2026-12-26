@@ -205,7 +205,7 @@ def store_name(item):
     return {"amazon": "Amazon India", "flipkart": "Flipkart", "myntra": "Myntra", "nykaa": "Nykaa",
             "adidas": "Adidas", "nike": "Nike", "reebok": "Reebok", "puma": "PUMA",
             "culture-circle": "Culture Circle", "shopsy": "Shopsy", "amazon-us": "Amazon US", "ebay": "eBay US",
-            "ozon": "Ozon", "desertcart": "Desertcart India", "meesho": "Meesho", "temu": "Temu US"}[item.store]
+            "ozon": "Ozon", "desertcart": "Desertcart India", "meesho": "Meesho", "temu": "Temu"}[item.store]
 
 
 def grounded_activity(item):

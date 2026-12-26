@@ -1,7 +1,8 @@
 import { genericAdapter } from "./generic";
-import { parseMoney } from "./generic/dom";
-import { type AmazonStore, priceCurrency, storeCurrency, type AthleticStore, type CartStore, isWebStore, isAmazonStore, isAthleticStore, isMarketplaceStore, type MarketplaceStore, type Item, myntraBagKey, productImageUrl, productUrl, type Reading, type StoreId } from "../lib/cart";
-import { catalogEntry, toMinor, type WebStoreId } from "../lib/web-stores";
+import { currencyOf, isAddLabel, localizedDigits, moneyIn, parseMoney } from "./generic/dom";
+import { emptyCart } from "./generic/heuristic";
+import { type AmazonStore, type PriceCurrency, priceCurrency, storeCurrency, type AthleticStore, type CartStore, isWebStore, isAmazonStore, isAthleticStore, isMarketplaceStore, type MarketplaceStore, type Item, myntraBagKey, productImageUrl, productUrl, type Reading, type StoreId } from "../lib/cart";
+import { catalogEntry, marketCurrency, toMinor, type WebStoreId } from "../lib/web-stores";
 import { parseDelivery } from "../lib/delivery";
 import { cartReaderStore, storeFor } from "./config";
 import { estimateText } from "./estimates";
@@ -1567,41 +1568,92 @@ function meeshoCart(): Reading {
   }), count === undefined ? undefined : Number(count));
 }
 
+const temuLine = 'a[href*="/goods.html"], a[href*="-g-"][href*="sku_id="]';
+let temuPageCurrency: PriceCurrency | undefined;
+/** The currency of the shopper's Temu region. The cart's address is the same in every country, so the page has to say. */
+function temuCurrency(): PriceCurrency {
+  if (temuPageCurrency) return temuPageCurrency;
+  const stated = new Set([...document.scripts].flatMap(script =>
+    [...(script.textContent ?? "").matchAll(/"currency"\s*:\s*"([A-Z]{3})"/g)].map(match => match[1])));
+  const known = stated.size === 1 ? currencyOf([...stated][0]) : null;
+  if (known) return temuPageCurrency = known;
+  // Suggestions below the cart link to the region's own pages, as in /ca/lamp-g-601099512345678.html.
+  const paths = [location.pathname, ...[...document.querySelectorAll<HTMLAnchorElement>('a[href*="-g-"]')].map(link => link.pathname)];
+  const markets = new Set(paths.map(path => path.match(/^\/([a-z]{2})(?:-[a-z]{2,3})?\//i)?.[1].toLowerCase()).filter(Boolean));
+  return (markets.size === 1 ? marketCurrency([...markets][0]) : undefined) ?? "USD";
+}
+
+/**
+ * The price a Temu line shows. Temu labels it for screen readers without its country ("$2.66" for CA$2.66), so the
+ * label only finds the price and the visible text is read. The struck-through price is worded, or has no symbol.
+ */
+function temuPrice(row: Element, currency: PriceCurrency) {
+  const digits = (text: string) => localizedDigits(text).replace(/\D/g, "");
+  const symbol = (text: string) => localizedDigits(text).replace(/[\d\s.,']/g, "");
+  // Links and buttons hold the title, option and quantity, and an option such as "2XL" would otherwise look like a price.
+  const labelled = [...row.querySelectorAll("[aria-label], [aria-labelledby]")].filter(node => visible(node) && !node.closest('a, button, [role="button"]'));
+  const shown = labelled.flatMap(node => {
+    const text = value(node) ?? "", label = controlLabel(node);
+    const mark = symbol(text);
+    return digits(text) && digits(text) === digits(label) && mark && mark.length <= 5 && !/[%-]/.test(text) &&
+      (mark.includes(symbol(label)) || /^[A-Z]{2,3}\$?$/.test(symbol(label))) ? [text] : [];
+  });
+  if (new Set(shown.map(digits)).size !== 1) return null;
+  // A symbol that several countries share follows the region. One that names another currency means the page is changing.
+  const written = parseMoney(shown[0], currency)?.currency;
+  if (written && written !== currency && !/¥|kr|Rs|﷼/i.test(shown[0])) return null;
+  return moneyIn(shown[0], currency);
+}
+
+/** Reads the cart by its structure, because Temu shows it in the shopper's own language. */
 function temuCart(): Reading {
   const root = select(document, 'main, [role="main"]');
-  if (!root || (!visibleLabel(root, /^shopping cart$/i) && !/\bshopping cart\b/i.test(document.title))
-      || select(root, '[aria-busy="true"], [role="progressbar"]')) return { kind: "attention" };
+  if (!root || select(root, '[aria-busy="true"], [role="progressbar"]')) return { kind: "attention" };
   const buttons = [...root.querySelectorAll('button, [role="button"], [aria-label^="Quantity:" i]')].filter(visible);
-  const quantityLabel = /^quantity\s*:\s*(\d{1,3})\b/i;
-  const controls = buttons.filter(node => quantityLabel.test(controlLabel(node)));
-  const empty = visibleLabel(root, /^(?:your )?(?:shopping )?cart is (?:currently )?empty[.!]?$/i);
-  if (!controls.length && empty) return { kind: "snapshot", items: [] };
+  const unitsOf = (node: Element) => quantity(controlLabel(node).match(/^quantity\s*:\s*(\d{1,3})\b/i)?.[1] ??
+    localizedDigits(node.querySelector("input")?.value ?? ""));
+  const lines = new Map<Element, Element>();
+  for (const control of buttons.filter(node => unitsOf(node))) {
+    let row = control.parentElement;
+    while (row && row !== root && !(row.querySelector(temuLine) && row.querySelector('img[alt]:not([alt=""])'))) row = row.parentElement;
+    // Suggestions link to product pages without an option, so a quantity box there is not a cart line.
+    if (row && row !== root) lines.set(control, row);
+  }
+  if (!lines.size && !root.querySelector(temuLine) && [...root.querySelectorAll("h1, h2, h3, p, div, span")].some(node => {
+    const text = value(node);
+    return text && text.length <= 160 && emptyCart.test(text) && visible(node);
+  })) return { kind: "snapshot", items: [] };
   const filterCount = (pattern: RegExp) => buttons.map(controlLabel).find(label => pattern.test(label))?.match(/\((\d+)\)\s*$/)?.[1];
   const all = filterCount(/\bfilter options:\s*all\s*\(\d+\)$/i);
   const selected = filterCount(/\bselected filter options:\s*selected\s*\(\d+\)$/i);
   if (all !== undefined && selected !== undefined && all !== selected) return { kind: "attention" };
-  const count = all ?? value(visibleLabel(root, /^select all\s*\(\s*\d+\s*\)$/i) ?? null)?.match(/\(\s*(\d+)/)?.[1];
+  // "Select all (3)" sits beside the one checkbox that belongs to no line.
+  const listCount = (node: Element | null | undefined) =>
+    localizedDigits(value(node ?? null) ?? "").match(/^[^()\d]{1,60}\(\s*(\d{1,3})\s*\)$/)?.[1];
+  let header = [...root.querySelectorAll('[role="radio"], [role="checkbox"]')].find(node =>
+    visible(node) && ![...lines.values()].some(row => row.contains(node)))?.parentElement;
+  while (header && header !== root && !value(header)) header = header.parentElement;
+  const count = all ?? listCount(header) ?? listCount(visibleLabel(root, /^select all\s*\(\s*\d+\s*\)$/i));
   if (count === undefined) return { kind: "attention" };
-  const linkSelector = 'a[href*="/goods.html"], a[href*="-g-"]';
-  return completeMarketplaceCart(controls.map(control => {
-    let row = control.parentElement;
-    while (row && row !== root && !(row.querySelector(linkSelector) && row.querySelector('img[alt]:not([alt=""])'))) row = row.parentElement;
-    if (!row || row === root || controls.filter(other => row!.contains(other)).length !== 1) return null;
-    const anchor = row.querySelector<HTMLAnchorElement>(linkSelector);
+  const currency = temuCurrency();
+  return completeMarketplaceCart([...lines].map(([control, row]) => {
+    if ([...lines.values()].filter(other => other === row).length !== 1) return null;
+    const anchor = row.querySelector<HTMLAnchorElement>(temuLine);
     const url = productUrl(anchor?.href ?? null, "temu");
     if (!url) return null;
     const params = new URL(url).searchParams;
     const name = tidy(row.querySelector<HTMLImageElement>('img[alt]:not([alt=""])')?.alt) ?? value(anchor);
-    const units = quantity(controlLabel(control).match(quantityLabel)?.[1] ?? null);
-    const variantNode = [...row.querySelectorAll('button, [role="button"]')].find(node => visible(node) &&
-      /\b(?:label size|size|color|style)\s*:/i.test(node.getAttribute("aria-label") ?? value(node) ?? ""));
-    const variant = variantNode ? tidy(controlLabel(variantNode)) : null;
-    const prices = [...row.querySelectorAll('[aria-label], [aria-labelledby]')].filter(visible).map(controlLabel);
-    const shown = [...new Set(prices.filter(label => /^(?:US\s*)?\$\s*[\d,]+(?:\.\d{1,2})?$/.test(label)))];
-    const amount = units === 1 && shown.length === 1 ? usdPrice(shown[0].startsWith("$") ? "US " + shown[0] : shown[0]) : null;
+    const units = unitsOf(control);
+    const options = [...row.querySelectorAll('button, [role="button"]')].filter(node => visible(node) && node !== control);
+    // The chosen option is the first worded button after the title. Image and remove buttons hold no text.
+    const option = options.find(node => /\b(?:label size|size|color|style)\s*:/i.test(node.getAttribute("aria-label") ?? value(node) ?? ""))
+      ?? options.find(node => value(node) && node.compareDocumentPosition(control) & Node.DOCUMENT_POSITION_FOLLOWING &&
+        !!anchor && anchor.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const variant = option ? tidy(controlLabel(option)) : null;
+    const amount = units === 1 ? temuPrice(row, currency)?.minor ?? null : null;
     const key = params.get("goods_id") + ":" + (params.get("sku_id") ?? titleKey(name ?? "", variant));
     const item = safeItem(key, name, units, variant, amount, url, estimateText(row), imageFrom(row, "temu", "img"));
-    return item && { ...item, priceCurrency: "USD" };
+    return item && { ...item, priceCurrency: currency };
   }), Number(count));
 }
 
@@ -1625,7 +1677,7 @@ function marketplaceAdapter(store: Exclude<MarketplaceStore, AmazonStore | "dese
       }
       const control = target.closest("button, [role=button]");
       const label = tidy(control?.getAttribute("aria-label")) ?? value(control) ?? value(target) ?? "";
-      if (!(store === "ozon" ? /^В корзину(?:\s|$)/i : /^add to cart$/i).test(label)) return false;
+      if (!(store === "temu" ? isAddLabel(label) : (store === "ozon" ? /^В корзину(?:\s|$)/i : /^add to cart$/i).test(label))) return false;
       const url = productUrl(location.href, store);
       if (!url) return { cartKey: null };
       const title = value(select(document, "h1"));
