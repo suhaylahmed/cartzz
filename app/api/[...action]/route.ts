@@ -77,9 +77,10 @@ function requestSource(request: Request) {
 
 function requireExtensionOrigin(request: Request) {
   const origin = request.headers.get("origin");
-  const id = process.env.CHROME_EXTENSION_ID;
   if ((demoMode() || localDataMode()) && (!origin || /^chrome-extension:\/\/[a-p]{32}$/.test(origin))) return;
-  if (!id || (origin && origin !== "chrome-extension://" + id)) {
+  const allowed = [process.env.CHROME_EXTENSION_ID, process.env.CHROME_WEB_STORE_EXTENSION_ID]
+    .filter((id): id is string => !!id && /^[a-p]{32}$/.test(id));
+  if (!allowed.length || (origin && !allowed.some(id => origin === "chrome-extension://" + id))) {
     throw new repo.HttpError(403, "This extension build is unavailable.");
   }
 }

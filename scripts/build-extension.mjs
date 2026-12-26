@@ -8,7 +8,7 @@ import { defaultWebStores, webPermissionPatterns } from "../lib/web-stores.ts";
 const production = process.argv.includes("--production");
 const fixtures = process.argv.includes("--fixtures");
 const localPilot = !production && !fixtures;
-const version = "0.7.11";
+const version = "0.7.12";
 if (production && fixtures) throw new Error("Select either production or fixtures.");
 const origin = new URL(process.env.CARTFOLIO_ORIGIN || "http://127.0.0.1:3000");
 if (origin.pathname !== "/" || origin.search || origin.hash || origin.username || origin.password) {
@@ -32,8 +32,9 @@ const manifest = {
   icons: { 16: "icon-16.png", 48: "icon-48.png", 128: "icon.png" },
   background: { service_worker: "worker.js", type: "module" },
   permissions: ["storage", "scripting", "alarms"],
-  // The on-page invitation must work before the shopper clicks the toolbar or adds a retailer.
-  host_permissions: [origin.protocol + "//" + origin.hostname + "/*", ...storePermissions, ...(fixtures ? [] : ["https://*/*"])],
+  host_permissions: [origin.protocol + "//" + origin.hostname + "/*", ...storePermissions, ...(localPilot ? ["https://*/*"] : [])],
+  // The store build asks for broader access when the shopper turns on new-store prompts.
+  ...(production ? { homepage_url: origin.origin, optional_host_permissions: ["https://*/*"] } : {}),
   ...(localPilot ? { commands: { "enable-amazon-india": {
     suggested_key: { default: "Ctrl+Shift+Y" }, description: "Enable Amazon cart capture"
   } } } : {})
