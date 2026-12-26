@@ -136,7 +136,8 @@ export const itemSchema = z.strictObject({
   priceCurrency: priceCurrency.optional(),
   url: z.string().max(550).nullable(),
   imageUrl: z.string().max(600).nullable().optional(),
-  delivery: delivery.nullable()
+  delivery: delivery.nullable(),
+  deliveryEstimated: z.literal(true).optional()
 });
 export type Delivery = z.infer<typeof delivery>;
 export type Item = z.infer<typeof itemSchema>;

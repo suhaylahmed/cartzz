@@ -282,20 +282,30 @@ export async function applyObservation(token: string, observation: Observation) 
       return { status: "attention" as const };
     }
     const currency = storeCurrency(store);
+    const day = new Intl.DateTimeFormat("en-CA", {
+      // The earliest calendar day anywhere, so an estimate for today is kept wherever the shopper is.
+      timeZone: "Etc/GMT+12", year: "numeric", month: "2-digit", day: "2-digit"
+    }).format(new Date());
+    const validDates = (items: Item[]) => new Map(items.filter(item => item.delivery && item.delivery.to >= day)
+      .map(item => [item.key, item.delivery]));
+    const cartDates = validDates(row.items);
+    const savedDates = validDates(row.wishlisted ?? []);
     // Amazon's overseas stores show prices in the shopper's own currency when they browse from abroad (an Indian
     // shopper on Amazon UK sees INR), so a line that states its currency keeps it.
     const ownCurrency = isWebStore(store) || (isAmazonStore(store) && store !== "amazon");
-    const clean = (line: Item) => ownCurrency ? {
+    const clean = ({ deliveryEstimated, ...line }: Item, dates = cartDates) => ownCurrency ? {
       // A web store states each line's currency, which can differ by region (for example noon in AED or SAR).
       ...line, url: productUrl(line.url, store), imageUrl: productImageUrl(line.imageUrl, store),
-      priceCurrency: line.priceCurrency ?? currency
+      priceCurrency: line.priceCurrency ?? currency,
+      delivery: (deliveryEstimated && dates.get(line.key)) || line.delivery
     } : {
       ...line, url: productUrl(line.url, store, fixtureMode() ? appOrigin() : undefined),
       imageUrl: productImageUrl(line.imageUrl, store),
       pricePaise: (line.priceCurrency ?? "INR") === currency ? line.pricePaise : null,
-      priceCurrency: currency === "INR" ? undefined : currency
+      priceCurrency: currency === "INR" ? undefined : currency,
+      delivery: (deliveryEstimated && dates.get(line.key)) || line.delivery
     };
-    const reading = observation.kind === "snapshot" ? { kind: "snapshot" as const, items: observation.items.map(clean),
+    const reading = observation.kind === "snapshot" ? { kind: "snapshot" as const, items: observation.items.map(line => clean(line)),
       confirmedAddedKey: isWebStore(store) && !reconnecting ? observation.confirmedAddedKey : undefined }
       : { kind: "add" as const, item: clean(observation.item) };
     if (observation.kind === "bag-presence" && reading.kind === "add") {
@@ -313,18 +323,13 @@ export async function applyObservation(token: string, observation: Observation) 
       reading.item.quantity = previous?.quantity ?? 1;
       reading.item.pricePaise = previous?.pricePaise ?? reading.item.pricePaise;
     }
-    const day = new Intl.DateTimeFormat("en-CA", {
-      // The earliest calendar day anywhere, so an estimate for today is kept wherever the shopper is.
-      timeZone: "Etc/GMT+12", year: "numeric", month: "2-digit", day: "2-digit"
-    }).format(new Date());
     const next = reconcile(row.items, row.baseline, reading, cartPrintsDelivery(store) ? undefined : day);
-    const savedDates = new Map((row.wishlisted ?? []).filter(item => item.delivery && item.delivery.to >= day).map(item => [item.key, item.delivery]));
     const time = new Date(Math.min(Date.parse(capturedAt), Date.now())).toISOString();
     await db.query("update cartfolio.carts set baseline = $3, attention = $4, synced_at = $5, items = $6, " +
       "last_sequence = $7, last_document = $8, wishlisted = coalesce($9::jsonb, wishlisted) where user_id = $1 and store = $2",
     [user, store, next.baseline, presence || (observation.kind === "add" && (row.attention || !next.baseline)), time,
       JSON.stringify(next.items), sequence, documentStartedAt,
-      observation.kind === "snapshot" && observation.saved ? JSON.stringify(observation.saved.map(clean)
+    observation.kind === "snapshot" && observation.saved ? JSON.stringify(observation.saved.map(line => clean(line, savedDates))
         .map(item => ({ ...item, delivery: item.delivery ?? savedDates.get(item.key) ?? null }))) : null]);
     if (next.changes.length) {
       await db.query("insert into cartfolio.history(user_id, store, observed_at, change) " +

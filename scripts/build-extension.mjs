@@ -8,7 +8,7 @@ import { defaultWebStores, webPermissionPatterns } from "../lib/web-stores.ts";
 const production = process.argv.includes("--production");
 const fixtures = process.argv.includes("--fixtures");
 const localPilot = !production && !fixtures;
-const version = "0.7.10";
+const version = "0.7.11";
 if (production && fixtures) throw new Error("Select either production or fixtures.");
 const origin = new URL(process.env.CARTFOLIO_ORIGIN || "http://127.0.0.1:3000");
 if (origin.pathname !== "/" || origin.search || origin.hash || origin.username || origin.password) {

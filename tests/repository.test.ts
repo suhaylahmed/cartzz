@@ -193,6 +193,8 @@ test("preserves cart delivery dates and keeps product-page estimates on the sele
   assert.equal((await applyObservation(token, { ...frame(), kind: "delivery", product: "#6000200123456", delivery: productDate })).status, "stale");
   assert.equal((await applyObservation(token, { ...frame(), kind: "delivery", product: products[1], delivery: productDate })).status, "stale");
   assert.equal((await applyObservation(token, { ...frame(), kind: "delivery", product: products[0], delivery: productDate })).status, "applied");
+  await applyObservation(token, { ...frame(), kind: "snapshot", items: items.map(line => line.key === "medium"
+    ? { ...line, delivery: productDate, deliveryEstimated: true } : line) });
   const cart = (await dashboard(user)).carts.find(cart => cart.store === store)!;
   assert.deepEqual(cart.items.map(line => line.delivery), [productDate, cartDate, null]);
 });

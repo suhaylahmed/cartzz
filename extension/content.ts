@@ -3,6 +3,7 @@ import { cartContents, usesAmazonCart, isAthleticStore, isMarketplaceStore, isWe
 import { demoAdapter, retailerAdapter } from "./adapters";
 import { cartReaderStore, demo, origin, storeFor } from "./config";
 import { cardEstimate, pageEstimate, type Estimate } from "./estimates";
+import { isAddControl } from "./generic/product";
 
 declare const __CARTFOLIO_VERSION__: string;
 const context = globalThis as typeof globalThis & { cartfolioContent?: { version: string; store: CartStore; dispose: () => void } };
@@ -170,18 +171,18 @@ function install(store: CartStore) {
   let estimateAt = 0;
   let lastEstimate = "";
   /** Saves the delivery date shown for a product, since most carts leave it out. Kept in the extension until it's in a cart. */
-  const noteEstimate = async (estimate: Estimate | null) => {
+  const noteEstimate = async (estimate: Estimate | null, adding = false) => {
     if (!estimate) return;
     const next = JSON.stringify(estimate);
-    if (next === lastEstimate) return;
+    if (!adding && next === lastEstimate) return;
     lastEstimate = next;
-    const result = await send({ type: "product-estimate", ...estimate });
+    const result = await send({ type: "product-estimate", ...estimate, adding });
     if (!result?.ok && lastEstimate === next) lastEstimate = "";
   };
-  const readEstimate = () => {
+  const readEstimate = (adding = false) => {
     estimateAt = Date.now();
     if (demo || !enabled || document.hidden || !attached() || !adapter.currentPath() || cartReaderStore(location.href)) return;
-    try { void noteEstimate(pageEstimate(store)); } catch { /* A page can replace its content while it is being read. */ }
+    try { void noteEstimate(pageEstimate(store), adding); } catch { /* A page can replace its content while it is being read. */ }
   };
   const scheduleEstimate = () => {
     if (demo || estimateTimer || !enabled || document.hidden) return;
@@ -241,8 +242,9 @@ function install(store: CartStore) {
     // Read the date before the add moves the shopper to another page.
     if (!demo) {
       try {
+        const adding = typeof click === "object" || !!isAddControl(event.target);
         const card = cardEstimate(event.target, store);
-        if (card) void noteEstimate(card); else if (!onCart()) readEstimate();
+        if (card) void noteEstimate(card, adding); else if (!onCart()) readEstimate(adding);
       } catch { /* The page is changing. The cart is still read. */ }
     }
     if (!demo && typeof click === "object") {

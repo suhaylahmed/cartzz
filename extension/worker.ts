@@ -46,7 +46,7 @@ let registration: Promise<unknown> = Promise.resolve();
  */
 type RefreshRequest = {
   windowId: number; previousUnits: number | null; key: string | null; retries: number; minimumUnits?: number; confirmed?: boolean;
-  existingBag?: true; cartLink?: string; confirmedTabId?: number;
+  existingBag?: true; cartLink?: string; confirmedTabId?: number; sourceTabId?: number;
 };
 type CartReader = { tabId: number; request: RefreshRequest; expires: number; target?: string; startedAt?: number };
 type ReaderState = {
@@ -354,6 +354,7 @@ async function requestCartRefresh({ previousUnits, key, minimumUnits, confirmed,
     confirmed: acknowledged || pending?.confirmed,
     cartLink: link ?? pending?.cartLink,
     confirmedTabId: acknowledged ? sender.tab.id : pending?.confirmedTabId,
+    sourceTabId: sender.tab.id,
   };
   if (sender.tab.id !== undefined && !acknowledged) rememberPreview(store, sender.tab.id, preview);
   if (acknowledged) announceAdd(store, sender.tab.id);
@@ -388,8 +389,9 @@ function announceAdd(store: ReaderStore, tabId: number | undefined) {
   void signalDashboards({ kind: "adding", store, item: fresh ? preview.item : null });
 }
 
-type SeenEstimate = Delivery & { sent?: boolean };
+type SeenEstimate = Delivery & { sent?: boolean; expires?: number };
 const estimatesKey = "productEstimates";
+const addEstimateKey = (store: CartStore, tab: number, product: string) => `add|${store}|${tab}|${product}`;
 let estimateWrites: Promise<unknown> = Promise.resolve();
 /** Delivery dates seen on product pages, kept only for this browser session and never uploaded unless the product is in a cart. */
 async function seenEstimates() {
@@ -413,7 +415,8 @@ const storeDay = (store: CartStore) => new Intl.DateTimeFormat("en-CA", { timeZo
 /** Remembers a product page's delivery date, and adds it to the cart straight away when the product is already there. */
 async function receiveEstimate(message: Record<string, unknown>, sender: chrome.runtime.MessageSender) {
   const store = sender.url && storeFor(sender.url);
-  if (!store || demo || sender.frameId !== 0 || sender.tab?.id === undefined || sender.tab.incognito || !await canRun(store)) return { ok: false };
+  const tabId = sender.tab?.id;
+  if (!store || demo || sender.frameId !== 0 || tabId === undefined || sender.tab?.incognito || !await canRun(store)) return { ok: false };
   const product = typeof message.url === "string" ? deliveryProductIdentity(message.url, store) : null;
   const parsed = item.shape.delivery.safeParse(message.delivery);
   if (!product || !parsed.success || !parsed.data || parsed.data.to < storeDay(store)) return { ok: false };
@@ -424,7 +427,14 @@ async function receiveEstimate(message: Record<string, unknown>, sender: chrome.
   if (!saved.token || !config?.enabled || !config.available || saved.pause.includes(store)) return { ok: false };
   const known = (await seenEstimates())[key];
   const unchanged = known?.from === delivery.from && known.to === delivery.to;
-  if (!unchanged) await changeEstimates(seen => { delete seen[key]; seen[key] = delivery; });
+  if (!unchanged || message.adding === true) await changeEstimates(seen => {
+    if (!unchanged) { delete seen[key]; seen[key] = delivery; }
+    if (message.adding === true) {
+      const clickKey = addEstimateKey(store, tabId, product);
+      delete seen[clickKey];
+      seen[clickKey] = { ...delivery, expires: Date.now() + intentWindow };
+    }
+  });
   if (unchanged && known.sent) return { ok: true };
   const queued = await write(state => {
     const config = state.stores.find(entry => entry.store === store);
@@ -455,9 +465,31 @@ function addEstimates(observation: Observation, seen: Record<string, SeenEstimat
     const product = products[index];
     if (line.delivery || !product || products.indexOf(product) !== products.lastIndexOf(product)) continue;
     const estimate = seen[observation.store + "|" + product];
-    if (estimate && estimate.to >= today) line.delivery = { from: estimate.from, to: estimate.to };
+    if (estimate && estimate.to >= today) {
+      line.delivery = { from: estimate.from, to: estimate.to };
+      line.deliveryEstimated = true;
+    }
   }
   return products.filter(product => product !== null);
+}
+
+/** Some stores omit the selected option from the URL. Bind that estimate only to the new cart line from its add. */
+function addClickedEstimates(observation: Observation, seen: Record<string, SeenEstimate>, previous: string | undefined,
+  source: number | undefined) {
+  if (observation.kind !== "snapshot" || previous === undefined || source === undefined) return;
+  const oldKeys = new Set((JSON.parse(previous) as [string, number][]).map(([key]) => key));
+  const newLines = observation.items.filter(line => !oldKeys.has(line.key));
+  const products = newLines.map(line => deliveryProductIdentity(line.url, observation.store));
+  const today = storeDay(observation.store);
+  for (const [index, line] of newLines.entries()) {
+    const product = products[index];
+    if (line.delivery || !product || products.indexOf(product) !== products.lastIndexOf(product)) continue;
+    const estimate = seen[addEstimateKey(observation.store, source, product)];
+    if (estimate?.expires && estimate.expires > Date.now() && estimate.to >= today) {
+      line.delivery = { from: estimate.from, to: estimate.to };
+      line.deliveryEstimated = true;
+    }
+  }
 }
 
 async function read(): Promise<Saved> {
@@ -987,6 +1019,8 @@ async function receiveReading(message: Record<string, unknown>, sender: chrome.r
       observation.data.confirmedAddedKey = matching.length === 1 ? matching[0].key : undefined;
     }
     const products = addEstimates(observation.data, estimates);
+    const estimateSource = owned ? reader.request.confirmedTabId ?? reader.request.sourceTabId : intended ? tabId : undefined;
+    addClickedEstimates(observation.data, estimates, lastCart, estimateSource);
     if (observation.data.kind === "snapshot") config.products = [...new Set(products)];
     else if (products.length) config.products = [...new Set([...config.products ?? [], ...products])];
     state.sequence++;
