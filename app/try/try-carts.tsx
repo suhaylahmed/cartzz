@@ -7,7 +7,8 @@ import { StoreMark } from "@/app/ui/cart-workspace";
 import { DealsButton } from "@/app/ui/deals-button";
 import { PriceComparison } from "@/app/ui/price-comparison";
 import { ProductThumbnail } from "@/app/ui/product-thumbnail";
-import { tryProducts } from "@/lib/try-products";
+import { formatMoney } from "@/lib/money";
+import { tryPricesRead, tryProducts } from "@/lib/try-products";
 
 const suggestion = {
   exact: "Same product",
@@ -61,6 +62,7 @@ export function TryCarts() {
             <div className="try-item">
               <h3>{product.item.name}</h3>
               <p>{product.item.variant}</p>
+              {product.item.pricePaise !== null && <p className="try-price">{formatMoney(product.item.pricePaise, "CAD")}</p>}
               <p className="try-suggest">Suggested <span>{suggestion[product.suggested]}</span></p>
             </div>
             <div className="try-actions">
@@ -71,7 +73,7 @@ export function TryCarts() {
           </li>)}
         </ul>
       </section>
-      <p className="try-note">Listings are checked in the Canadian market. Availability and delivery can change by location.</p>
+      <p className="try-note">Listings are checked in the Canadian market. Availability and delivery can change by location. Sample prices are from {tryPricesRead} and may have changed.</p>
     </main>
 
     {selected && request && <PriceComparison key={selected.item.key} item={selected.item} request={request}

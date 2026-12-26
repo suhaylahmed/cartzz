@@ -335,7 +335,7 @@ function ModeRun({ item, request, mode, hidden, lists, onSaved, onCount, onTry, 
     }
   }
 
-  const originalPrice = !wishlisted ? "cart price" : request.store === "myntra" ? "wishlisted price" : "saved price";
+  const originalPrice = sample ? "sample price" : !wishlisted ? "cart price" : request.store === "myntra" ? "wishlisted price" : "saved price";
   const priceLabel = total && lowest === total ? "Lowest confirmed total" : "Lowest listed price";
   function difference(offer: LiveOffer) {
     if (!cartPrice || tier(offer) !== 0) return "";
@@ -346,6 +346,8 @@ function ModeRun({ item, request, mode, hidden, lists, onSaved, onCount, onTry, 
   }
   const keep = mode === "exact" && !wishlisted && phase === "done" && !summary?.partial && cartPrice != null
     && recommended.length > 0 && recommended.every(o => landedPaise(o) >= cartPrice);
+  // `best` prefers an option at or below the original price, so a dearer one means nothing suitable was cheaper.
+  const dearer = mode === "similar" && phase === "done" && cartPrice != null && best != null && landedPaise(best) > cartPrice;
   const showTotal = mode !== "similar" && total && lead !== total;
   const showListed = listed && total && listed.shippingPaise == null && listed.pricePaise < landedPaise(total);
   return <div role="tabpanel" id={"lc-panel-" + mode} aria-labelledby={"lc-tab-" + mode} hidden={hidden} className="lc-mode">
@@ -385,10 +387,12 @@ function ModeRun({ item, request, mode, hidden, lists, onSaved, onCount, onTry, 
       </div>}
     </AgentStatus>
 
-    {keep && <p className="lc-advice">No confirmed offer beat the last observed item price in your cart.</p>}
+    {keep && <p className="lc-advice">{sample ? "No confirmed offer beat the sample price."
+      : "No confirmed offer beat the last observed item price in your cart."}</p>}
+    {dearer && <p className="lc-advice">No confirmed similar option costs less than the {originalPrice} of {formatMoney(cartPrice, currency)}.</p>}
     {lead && <div className="lc-highlights">
       <a className="lc-highlight cheapest" href={lead.url} target="_blank" rel="noreferrer">
-        <small>{mode === "similar" ? "Best alternative" : priceLabel}</small>
+        <small>{mode === "similar" ? dearer ? "Closest alternative" : "Best alternative" : priceLabel}</small>
         <strong><AnimatedMoney minor={landedPaise(lead)} currency={currency} /> <span>at {lead.store}</span></strong>
         {lead.variant && <span className="lc-highlight-note">{lead.variant}</span>}
         <span className="lc-highlight-note">{lead.shippingPaise == null ? "Delivery cost unknown"
@@ -446,7 +450,7 @@ function ModeRun({ item, request, mode, hidden, lists, onSaved, onCount, onTry, 
           <OfferImage src={offer.imageUrl} />
           <div className="product-copy">
             <span className="lc-badges">
-              {offer === best && <span className="lc-badge cheapest">{mode === "similar" ? "Best alternative" : "Best overall"}</span>}
+              {offer === best && <span className="lc-badge cheapest">{mode === "similar" ? dearer ? "Closest alternative" : "Best alternative" : "Best overall"}</span>}
               {offer === lowest && <span className="lc-badge cheapest">{priceLabel}</span>}
               {offer === fastest && <span className="lc-badge fastest">Fastest</span>}
               {suspicious.has(offer.id) && <span className="lc-badge warning"
