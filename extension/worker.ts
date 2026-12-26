@@ -14,7 +14,7 @@ declare const __LOCAL_PILOT__: boolean;
 type StoreState = { store: CartStore; available: boolean; enabled: boolean; revision: number; baseline?: boolean; attention?: boolean;
   /** Products in this store's cart, by `deliveryProductIdentity`. */
   products?: string[] };
-type DeviceState = { carts: StoreState[]; defaultsPending?: boolean; webAvailable?: boolean };
+type DeviceState = { carts: StoreState[]; defaultsPending?: boolean; webAvailable?: boolean; sequence?: number };
 type Pairing = { id: string; code: string; token: string; expiresAt: string };
 type Saved = {
   token?: string; pairing?: Pairing; stores: StoreState[]; pause: CartStore[];
@@ -265,21 +265,24 @@ async function readerCartUrl(store: ReaderStore) {
 }
 
 const recipeFreshness = 6 * 3600_000;
-/** A bundled recipe wins; otherwise the server's learned recipe for the domain, refreshed every few hours. */
+/** The Web Store build uses bundled recipes. Local pilots can also learn recipes from the server. */
 async function webRecipe(store: WebStoreId, refresh = false): Promise<Recipe | null> {
   const bundled = bundledRecipe(store);
   if (bundled) return bundled;
-  const saved = await read();
-  const cached = saved.recipes?.[store];
-  if (cached && !refresh && Date.now() - cached.fetchedAt < recipeFreshness) return cached.recipe;
-  if (!saved.token || demo) return cached?.recipe ?? null;
-  try {
-    const result = await api<{ recipe: unknown; version: number }>("recipe?store=" + encodeURIComponent(store), saved.token);
-    const parsed = recipeSchema.safeParse(result.recipe);
-    const recipe = parsed.success ? parsed.data : null;
-    await write(state => { state.recipes = { ...state.recipes, [store]: { recipe, version: result.version, fetchedAt: Date.now() } }; });
-    return recipe;
-  } catch { return cached?.recipe ?? null; }
+  if (__LOCAL_PILOT__) {
+    const saved = await read();
+    const cached = saved.recipes?.[store];
+    if (cached && !refresh && Date.now() - cached.fetchedAt < recipeFreshness) return cached.recipe;
+    if (!saved.token || demo) return cached?.recipe ?? null;
+    try {
+      const result = await api<{ recipe: unknown; version: number }>("recipe?store=" + encodeURIComponent(store), saved.token);
+      const parsed = recipeSchema.safeParse(result.recipe);
+      const recipe = parsed.success ? parsed.data : null;
+      await write(state => { state.recipes = { ...state.recipes, [store]: { recipe, version: result.version, fetchedAt: Date.now() } }; });
+      return recipe;
+    } catch { return cached?.recipe ?? null; }
+  }
+  return null;
 }
 
 async function importExistingBag(store: CartStore, delay = confirmedDelay) {
@@ -673,10 +676,13 @@ async function runSync(requestedFull: boolean) {
         settings = await api<DeviceState>("defaults", token, {});
         changed = true;
       }
-      const { carts, webAvailable } = settings;
+      const { carts, webAvailable, sequence = 0 } = settings;
       await write(state => {
         if (state.token !== token && state.pairing?.token !== token) return;
         if (state.pairing?.token === token) { delete state.pairing; delete state.discoveryDismissed; state.sequence = 0; }
+        // The browser can restore an older copy of this storage after a crash or a full disk. The server ignores numbers
+        // it has already passed, so new changes continue from its last one.
+        state.sequence = Math.max(state.sequence, sequence);
         state.token = token;
         state.webAvailable = webAvailable;
         state.checkedAt = Date.now();
@@ -708,6 +714,10 @@ async function runSync(requestedFull: boolean) {
         try {
           const result = await api<{ status: string }>("observe", token, observation);
           if (result.status === "applied" || result.status === "attention") notifyDashboards();
+          if (observation.kind === "delivery" && (result.status === "duplicate" || result.status === "paused")) {
+            const key = observation.store + "|" + observation.product;
+            await changeEstimates(seen => { delete seen[key]?.sent; });
+          }
           // The server rejects a write for a paused store or an older consent revision.
           if (result.status === "paused") refreshState = true;
           await write(state => {
@@ -1147,9 +1157,9 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     : message.type === "cart-refresh" ? requestCartRefresh(message, sender)
     : message.type === "product-estimate" ? receiveEstimate(message, sender)
     : message.type === "cart-intent" ? Promise.resolve(recordIntent(sender))
-    : message.type === "web-recipe" ? recipeFor(sender, message.refresh === true)
-    : message.type === "learn-recipe" ? learnRecipe(message, sender)
-    : message.type === "recipe-result" ? recipeResult(message, sender)
+    : __LOCAL_PILOT__ && message.type === "web-recipe" ? recipeFor(sender, message.refresh === true)
+    : __LOCAL_PILOT__ && message.type === "learn-recipe" ? learnRecipe(message, sender)
+    : __LOCAL_PILOT__ && message.type === "recipe-result" ? recipeResult(message, sender)
     : message.type === "cart-reader" && readerStore
       ? cartReader(readerStore).then(reader => {
         const openScan = sender.tab?.id === undefined ? undefined : openScans.get(sender.tab.id);
@@ -1197,26 +1207,30 @@ chrome.tabs.onUpdated.addListener((_id, change, tab) => {
   const store = openCartStore(tab.url);
   if (store) void scanOpenCart(tab, store).catch(() => {});
 });
-const rebuiltNotice = "Cartzz was rebuilt. Reload it on chrome://extensions to use the new version.";
 /**
- * A local pilot is loaded unpacked from extension-dist, and Chrome keeps running the old code after a
- * rebuild until someone reloads it on chrome://extensions. Unpacked files are read from disk, so a
- * rebuilt manifest shows up here, and the popup says that a reload is needed.
+ * A local pilot is loaded unpacked from extension-dist, and Chrome keeps running the old code after a rebuild until the
+ * extension is reloaded. Unpacked files are read from disk, so a rebuilt manifest shows up here. Carts, pairing and
+ * waiting uploads are in local storage and survive the reload. A cart being read in the background finishes first.
  */
-async function noticeRebuild() {
-  if (!__LOCAL_PILOT__) return;
+async function loadRebuild(reading: boolean) {
+  if (!__LOCAL_PILOT__ || reading) return;
   const response = await fetch(chrome.runtime.getURL("manifest.json"), { cache: "no-store" });
   const { version } = await response.json() as { version?: string };
-  if (version && version !== chrome.runtime.getManifest().version) await write(state => { state.notice = rebuiltNotice; });
+  if (version && version !== chrome.runtime.getManifest().version) chrome.runtime.reload();
 }
 chrome.alarms.onAlarm.addListener(alarm => {
   if (alarm.name !== "cartfolio-sync") return;
-  void noticeRebuild().catch(() => {});
   void sync();
-  void read().then(({ stores }) => new Set<CartStore>([...readerStores, ...stores.map(entry => entry.store)])).then(all => {
-    for (const store of all) void cartReader(store).then(reader => {
-      if (reader && reader.expires <= Date.now()) return closeReader(store, reader.tabId);
-    }).catch(() => {});
+  void read().then(async ({ stores }) => {
+    const all = [...new Set<CartStore>([...readerStores, ...stores.map(entry => entry.store)])];
+    const reading = await Promise.all(all.map(async store => {
+      const reader = await cartReader(store).catch(() => undefined);
+      if (!reader) return false;
+      if (reader.expires > Date.now()) return true;
+      await closeReader(store, reader.tabId).catch(() => {});
+      return false;
+    }));
+    await loadRebuild(reading.includes(true));
   }).catch(() => {});
 });
 chrome.runtime.onStartup.addListener(() => { void boot(); });

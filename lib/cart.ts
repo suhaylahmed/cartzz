@@ -314,6 +314,11 @@ export function productIdentity(input: string | null | undefined, store: CartSto
 
 const deliveryOptionParams = new Set(["variant", "var", "pid", "sku", "skuid", "sku_id", "swatch", "size"]);
 
+/** Stores that give each size, color or pack its own product number, so a link names the exact option without a parameter. */
+function linkNamesOption(store: CartStore) {
+  return usesAmazonCart(store) || store === "desertcart" || (isWebStore(store) && /^desertcart\./.test(webDomain(store)));
+}
+
 /** A product-page estimate can be reused only when the selection agrees with the cart line. */
 export function deliveryProductIdentity(input: string | null | undefined, store: CartStore, variant?: string | null) {
   const safe = productUrl(input ?? null, store);
@@ -323,7 +328,7 @@ export function deliveryProductIdentity(input: string | null | undefined, store:
   for (const [key, value] of new URL(safe).searchParams) {
     if (deliveryOptionParams.has(key.toLowerCase())) options.set(key.toLowerCase(), value);
   }
-  if (!options.size) return variant && !usesAmazonCart(store) ? null : product;
+  if (!options.size) return variant && !linkNamesOption(store) ? null : product;
   options.sort();
   const identity = product + "?" + options;
   return identity.length <= 300 ? identity : null;

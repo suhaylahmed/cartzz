@@ -28,7 +28,7 @@ const manifest = {
   manifest_version: 3, version, minimum_chrome_version: "120", incognito: "not_allowed",
   name: fixtures ? "Cartzz Fixtures" : "Cartzz",
   description: "View your shopping carts, cart history and retailer delivery estimates in one dashboard.",
-  action: { default_title: "Cartzz", default_popup: "popup.html", default_icon: "icon.png" },
+  action: { default_title: "Cartzz", default_popup: "popup.html", default_icon: { 16: "icon-16.png", 48: "icon-48.png" } },
   icons: { 16: "icon-16.png", 48: "icon-48.png", 128: "icon.png" },
   background: { service_worker: "worker.js", type: "module" },
   permissions: ["storage", "scripting", "alarms"],
@@ -50,14 +50,19 @@ await Promise.all([
     bundle: true, format: "esm", platform: "browser", target: "chrome120", minify: production, define }),
   build({ entryPoints: ["extension/content.ts", "extension/reader-shim.ts", "extension/store-discovery.ts"], outdir: output,
     bundle: true, format: "iife", platform: "browser", target: "chrome120", minify: production, define }),
-  writeFile(resolve(output, "manifest.json"), JSON.stringify(manifest, null, 2)),
   ...["popup.html", "popup.css"].map(file => copyFile("extension/" + file, resolve(output, file))),
   cp("public/retailers", resolve(output, "retailers"), { recursive: true }),
   copyFile("public/brand/wordmark.svg", resolve(output, "wordmark.svg")),
   copyFile("app/theme.css", resolve(output, "theme.css")),
   copyFile("node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2", resolve(output, "inter-latin-wght-normal.woff2")),
   copyFile("node_modules/@fontsource-variable/inter/LICENSE", resolve(output, "Inter-OFL.txt")),
-  ...[16, 48, 128].map(size => sharp(size === 16 ? "extension/icon-16.svg" : "extension/icon.svg").resize(size).png()
-    .toFile(resolve(output, size === 128 ? "icon.png" : "icon-" + size + ".png")))
+  ...[16, 48, 128].map(size => {
+    const padded = production && size === 128;
+    const icon = sharp(size === 16 ? "extension/icon-16.svg" : "extension/icon.svg").resize(padded ? 96 : size);
+    if (padded) icon.extend({ top: 16, bottom: 16, left: 16, right: 16, background: "#00000000" });
+    return icon.png().toFile(resolve(output, size === 128 ? "icon.png" : "icon-" + size + ".png"));
+  })
 ]);
+// Last, because a running local pilot reloads itself as soon as it sees a new version here.
+await writeFile(resolve(output, "manifest.json"), JSON.stringify(manifest, null, 2));
 console.log("Extension built at " + output);

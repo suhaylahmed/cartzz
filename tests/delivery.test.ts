@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseDelivery } from "../lib/delivery";
-import { productIdentity, productImageUrl, productUrl, storeTimeZone } from "../lib/cart";
+import { type CartStore, deliveryProductIdentity, productIdentity, productImageUrl, productUrl, storeTimeZone } from "../lib/cart";
 
 const observed = new Date("2026-11-18T20:15:00Z");
 const eta = (from: string, to = from) => ({ from, to });
@@ -115,4 +115,18 @@ test("only accepts HTTPS product images from the matching retailer", () => {
   assert.equal(productImageUrl("https://images.meesho.com/images/products/123456789/shoes_512.webp?width=256", "meesho"),
     "https://images.meesho.com/images/products/123456789/shoes_512.webp");
   assert.equal(productImageUrl("https://images.meesho.com/images/marketing/mall-badge.png", "meesho"), null);
+});
+
+test("matches a page's date to a cart line with an option only when the link names that option", () => {
+  const path = "/products/65402086-kinder-happy-hippo-hazelnut-biscuit-bars-pack-of-10-x";
+  // Desertcart gives each flavor and pack size its own product number.
+  for (const [store, host] of [["web:desertcart.com~ca", "canada.desertcart.com"], ["web:desertcart.com", "www.desertcart.com"],
+    ["desertcart", "www.desertcart.in"], ["web:desertcart.co.uk", "www.desertcart.co.uk"]] as [CartStore, string][]) {
+    const url = "https://" + host + path;
+    assert.equal(deliveryProductIdentity(url, store, "Size: 5 Count Pack Of 10"), "#65402086", store);
+    assert.equal(deliveryProductIdentity(url, store, "Size: 5 Count Pack Of 10"), deliveryProductIdentity(url, store), store);
+  }
+  // One listing covers every option here, so the page may be showing another option's date.
+  assert.equal(deliveryProductIdentity("https://www.etsy.com/listing/1821827135/mug", "web:etsy.com", "Blue"), null);
+  assert.equal(deliveryProductIdentity("https://notdesertcart.com" + path, "web:notdesertcart.com", "Size: 5"), null);
 });

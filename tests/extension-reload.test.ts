@@ -6,7 +6,7 @@ import { build } from "esbuild";
 test("a retailer click in an invalidated extension context stops the old content script", async () => {
   const { outputFiles } = await build({
     entryPoints: ["extension/content.ts"], bundle: true, write: false, format: "iife",
-    define: { __DEMO__: "false", __APP_ORIGIN__: '"http://127.0.0.1:3000"', __CARTFOLIO_VERSION__: '"test"' },
+    define: { __DEMO__: "false", __LOCAL_PILOT__: "true", __APP_ORIGIN__: '"http://127.0.0.1:3000"', __CARTFOLIO_VERSION__: '"test"' },
   });
   class Button {
     innerText = "Add to Bag";

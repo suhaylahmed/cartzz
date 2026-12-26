@@ -191,6 +191,59 @@ test("adds a product page's delivery estimate to the matching cart line and keep
   assert.equal((await history(user, "web:walmart.ca")).entries.length, 0);
 });
 
+test("dates a Desertcart line that has a size from its product page", async () => {
+  const user = randomUUID();
+  const token = digest(user);
+  const pairing = await startPairing(digest(token), digest(code), "desertcart-size");
+  await approvePairing(user, pairing.id, code);
+  const store = "web:desertcart.com~ca" as const;
+  const { revision } = await setConsent(store, true, { token });
+  const line: Item = { ...item, key: "65402086", variant: "Size: 5 Count Pack Of 10", priceCurrency: "CAD", delivery: null,
+    url: "https://canada.desertcart.com/products/65402086-kinder-happy-hippo-hazelnut-biscuit-bars-pack-of-10-x" };
+  const other: Item = { ...line, key: "65402087", variant: "Size: 5 Count Pack Of 1", url: "https://canada.desertcart.com/products/65402087-kinder-happy-hippo" };
+  let sequence = 0;
+  const frame = () => ({ id: randomUUID(), store, revision, sequence: ++sequence,
+    documentStartedAt: 1_000_000 + sequence, capturedAt: new Date().toISOString() });
+  const day = (offset: number) => new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10);
+  const delivery = { from: day(7), to: day(9) };
+  await applyObservation(token, { ...frame(), kind: "snapshot", items: [line, other] });
+  const { products } = (await deviceState(token)).carts.find(cart => cart.store === store)!;
+  assert.deepEqual(products, ["#65402086", "#65402087"]);
+  assert.equal((await applyObservation(token, { ...frame(), kind: "delivery", product: "#65402086", delivery })).status, "applied");
+  // The cart prints no date, so reading it again keeps the one from the product page.
+  await applyObservation(token, { ...frame(), kind: "snapshot", items: [line, other] });
+  const cart = (await dashboard(user)).carts.find(cart => cart.store === store)!;
+  assert.deepEqual(cart.items.map(line => line.delivery), [delivery, null]);
+});
+
+test("keeps saving after the browser restores an older copy of the extension's storage", async () => {
+  const user = randomUUID();
+  const token = digest(user);
+  const pairing = await startPairing(digest(token), digest(code), "restored-storage");
+  await approvePairing(user, pairing.id, code);
+  const { revision } = await setConsent("amazon", true, { token });
+  const line: Item = { ...item, key: "B0TESTSLIP", url: "https://www.amazon.in/dp/B0TESTSLIP", delivery: null };
+  const now = Date.now();
+  const frame = (sequence: number, offset: number) => ({ id: randomUUID(), store: "amazon" as const, revision, sequence,
+    documentStartedAt: now + offset, capturedAt: new Date(now + offset).toISOString() });
+  const day = (offset: number) => new Date(now + offset * 86400000).toISOString().slice(0, 10);
+  const saved = async () => (await dashboard(user)).carts.find(cart => cart.store === "amazon")!.items;
+  await applyObservation(token, { ...frame(107, -5000), kind: "snapshot", items: [line] });
+  assert.equal((await deviceState(token)).sequence, 107);
+  const delivery = (days: number) => ({ from: day(days), to: day(days) });
+  const sent = { ...frame(88, -1000), kind: "delivery" as const, product: "#B0TESTSLIP", delivery: delivery(4) };
+  assert.equal((await applyObservation(token, sent)).status, "applied");
+  assert.deepEqual((await saved())[0].delivery, delivery(4));
+  assert.equal((await applyObservation(token, sent)).status, "duplicate", "a repeat of the same upload");
+  // A later look at the product page brings a newer estimate, also once the cart has been read in between.
+  assert.equal((await applyObservation(token, { ...frame(89, -900), kind: "snapshot", items: [line] })).status, "applied");
+  assert.equal((await applyObservation(token, { ...frame(90, -800), kind: "delivery", product: "#B0TESTSLIP", delivery: delivery(6) })).status, "applied");
+  assert.deepEqual((await saved())[0].delivery, delivery(6));
+  // Details older than the last cart reading are still a repeat.
+  assert.equal((await applyObservation(token, { ...frame(12, -4000), kind: "snapshot", items: [] })).status, "duplicate");
+  assert.equal((await saved()).length, 1);
+});
+
 test("preserves cart delivery dates and keeps product-page estimates on the selected variant", async () => {
   const user = randomUUID();
   const token = digest(user);

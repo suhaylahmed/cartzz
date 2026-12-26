@@ -162,7 +162,9 @@ export async function deviceState(token: string) {
   const db = await database();
   const device = await activeDevice(db, token);
   const { carts, defaultsPending, webAvailable } = await readCarts(db, device.user_id);
-  return { defaultsPending, webAvailable, carts: carts.map(({ store, enabled, available, revision, baseline, attention, items, wishlisted }) =>
+  const { rows: [{ sequence }] } = await db.query<{ sequence: string | number }>(
+    "select coalesce(max(last_sequence), 0) as sequence from cartfolio.carts where user_id = $1", [device.user_id]);
+  return { defaultsPending, webAvailable, sequence: Number(sequence), carts: carts.map(({ store, enabled, available, revision, baseline, attention, items, wishlisted }) =>
     // The extension sends a product page's delivery date only for products already in the cart.
     ({ store, enabled, available, revision, baseline, attention,
       products: [...new Set([...items, ...wishlisted].map(item => deliveryProductIdentity(item.url, store, item.variant)).filter(id => id !== null))] })) };
@@ -241,7 +243,11 @@ export async function applyObservation(token: string, observation: Observation) 
     if (!live || !row?.enabled || revision !== row.revision) {
       return { status: "paused" as const };
     }
-    if (sequence <= Number(row.last_sequence)) return { status: "duplicate" as const };
+    // Uploads are sent one at a time, so a repeat carries the last number again. A lower number with newer details means
+    // the browser restored an older copy of the extension's storage, and everything it sent would be ignored for good.
+    const last = Number(row.last_sequence);
+    const restored = sequence < last && Date.parse(capturedAt) > (row.synced_at ? new Date(row.synced_at).getTime() : 0);
+    if (sequence <= last && !restored) return { status: "duplicate" as const };
     if (observation.kind === "wishlist") {
       const url = productUrl(observation.item.url, "myntra");
       const style = url?.match(/\/(\d+)\/buy\/?$/)?.[1];
@@ -256,14 +262,20 @@ export async function applyObservation(token: string, observation: Observation) 
         [user, store, JSON.stringify(items), sequence]);
       return { status: "applied" as const };
     }
+    const day = new Intl.DateTimeFormat("en-CA", {
+      // The earliest calendar day anywhere, so an estimate for today is kept wherever the shopper is.
+      timeZone: "Etc/GMT+12", year: "numeric", month: "2-digit", day: "2-digit"
+    }).format(new Date());
+    // A date printed in the cart wins over one from the product page. Between two product-page dates, the newer wins.
+    const printed = (line: Item) => !!line.delivery && line.delivery.to >= day && !line.deliveryEstimated;
     if (observation.kind === "delivery") {
       let matched = false;
       const dated = (items: Item[]) => {
         const matches = items.filter(item => deliveryProductIdentity(item.url, store, item.variant) === observation.product);
         const [line] = matches;
-        if (matches.length !== 1 || line.delivery) return items;
+        if (matches.length !== 1 || printed(line)) return items;
         matched = true;
-        return items.map(item => item === line ? { ...item, delivery: observation.delivery } : item);
+        return items.map(item => item === line ? { ...item, delivery: observation.delivery, deliveryEstimated: true as const } : item);
       };
       const items = dated(row.items), wishlisted = dated(row.wishlisted ?? []);
       if (!matched) return { status: "stale" as const };
@@ -282,14 +294,21 @@ export async function applyObservation(token: string, observation: Observation) 
       return { status: "attention" as const };
     }
     const currency = storeCurrency(store);
-    const day = new Intl.DateTimeFormat("en-CA", {
-      // The earliest calendar day anywhere, so an estimate for today is kept wherever the shopper is.
-      timeZone: "Etc/GMT+12", year: "numeric", month: "2-digit", day: "2-digit"
-    }).format(new Date());
     const validDates = (items: Item[]) => new Map(items.filter(item => item.delivery && item.delivery.to >= day)
-      .map(item => [item.key, item.delivery]));
+      .map(item => [item.key, item]));
     const cartDates = validDates(row.items);
     const savedDates = validDates(row.wishlisted ?? []);
+    const printedDate = (line: Item | undefined) => line && printed(line) ? line.delivery : null;
+    const estimated = new Set((observation.kind === "snapshot" ? [...observation.items, ...observation.saved ?? []] : [observation.item])
+      .filter(line => line.deliveryEstimated).map(line => line.key));
+    /** Keeps the note that a stored date came from the product page, for as long as that date stays. */
+    const noted = (line: Item, dates = cartDates): Item => {
+      const previous = dates.get(line.key);
+      const { delivery } = line;
+      const fromPage = delivery && (estimated.has(line.key) ? !printedDate(previous) : previous?.deliveryEstimated &&
+        previous.delivery?.from === delivery.from && previous.delivery.to === delivery.to);
+      return fromPage ? { ...line, deliveryEstimated: true } : line;
+    };
     // Amazon's overseas stores show prices in the shopper's own currency when they browse from abroad (an Indian
     // shopper on Amazon UK sees INR), so a line that states its currency keeps it.
     // Temu has one cart for all its regions.
@@ -298,13 +317,13 @@ export async function applyObservation(token: string, observation: Observation) 
       // A web store states each line's currency, which can differ by region (for example noon in AED or SAR).
       ...line, url: productUrl(line.url, store), imageUrl: productImageUrl(line.imageUrl, store),
       priceCurrency: line.priceCurrency ?? currency,
-      delivery: (deliveryEstimated && dates.get(line.key)) || line.delivery
+      delivery: (deliveryEstimated && printedDate(dates.get(line.key))) || line.delivery
     } : {
       ...line, url: productUrl(line.url, store, fixtureMode() ? appOrigin() : undefined),
       imageUrl: productImageUrl(line.imageUrl, store),
       pricePaise: (line.priceCurrency ?? "INR") === currency ? line.pricePaise : null,
       priceCurrency: currency === "INR" ? undefined : currency,
-      delivery: (deliveryEstimated && dates.get(line.key)) || line.delivery
+      delivery: (deliveryEstimated && printedDate(dates.get(line.key))) || line.delivery
     };
     const reading = observation.kind === "snapshot" ? { kind: "snapshot" as const, items: observation.items.map(line => clean(line)),
       confirmedAddedKey: isWebStore(store) && !reconnecting ? observation.confirmedAddedKey : undefined }
@@ -329,9 +348,9 @@ export async function applyObservation(token: string, observation: Observation) 
     await db.query("update cartfolio.carts set baseline = $3, attention = $4, synced_at = $5, items = $6, " +
       "last_sequence = $7, last_document = $8, wishlisted = coalesce($9::jsonb, wishlisted) where user_id = $1 and store = $2",
     [user, store, next.baseline, presence || (observation.kind === "add" && (row.attention || !next.baseline)), time,
-      JSON.stringify(next.items), sequence, documentStartedAt,
+      JSON.stringify(next.items.map(line => noted(line))), sequence, documentStartedAt,
     observation.kind === "snapshot" && observation.saved ? JSON.stringify(observation.saved.map(line => clean(line, savedDates))
-        .map(item => ({ ...item, delivery: item.delivery ?? savedDates.get(item.key) ?? null }))) : null]);
+        .map(item => noted({ ...item, delivery: item.delivery ?? savedDates.get(item.key)?.delivery ?? null }, savedDates))) : null]);
     if (next.changes.length) {
       await db.query("insert into cartfolio.history(user_id, store, observed_at, change) " +
         "select $1, $2, $3, value from jsonb_array_elements($4::jsonb)",

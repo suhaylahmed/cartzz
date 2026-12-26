@@ -24,6 +24,8 @@
 .app-shell[data-cart-theme] { background: var(--paper); }
 .app-shell[data-cart-theme] .app-column { background: var(--cart-background) no-repeat, var(--paper); }
 .app-shell .sidebar { top: 0; height: 100dvh; padding: 0 14px 16px; background: #fbfcfd; }
+/* Long store lists scroll the sidebar; without this they squash the brand row instead. */
+.app-shell .sidebar > * { flex-shrink: 0; }
 .sidebar-brand { display: flex; align-items: center; height: 68px; margin: 0 -14px 12px; padding: 0 22px; border-bottom: 1px solid var(--line); }
 .sidebar-label, .retailer-nav h2 { padding: 0 12px 6px; color: var(--subtle); font-size: .6875rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
 .sidebar-label { margin: 6px 0 0; }

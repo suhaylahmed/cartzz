@@ -11,6 +11,8 @@ import { addConfirmed, cartBadgeCount, isAddControl, openCartDrawer, previewFor 
 import { fetchJsonRecipe, readDomRecipe, readSavedRows, recipeCartPage, recipeCount, recipeCurrency, shows } from "./recipe";
 import { maskedSkeleton } from "./skeleton";
 
+declare const __LOCAL_PILOT__: boolean;
+
 /** How long a store's recipe may fail on a loaded cart page before the heuristic is used instead. */
 const recipeGrace = 3000;
 /** How long an empty cart must stay on screen at a store known to show one while its items are still loading. */
@@ -20,8 +22,8 @@ const unsureLimit = 6000;
 
 /**
  * Reads any shop's cart. In order: the platform's own cart JSON (Shopify, WooCommerce, Magento, BigCommerce),
- * then a bundled or learned recipe, then the cart-page heuristic. Add-to-cart clicks on any page are
- * recognised by their labels and confirmed by a grown badge or an "Added to cart" message.
+ * then a bundled recipe, then the cart-page heuristic. Local pilots can also learn recipes from the server.
+ * Add-to-cart clicks are recognised by their labels and confirmed by a grown badge or an "Added to cart" message.
  */
 export function genericAdapter(store: WebStoreId): Adapter & { subscribe(listener: () => void): void } {
   const listeners = new Set<() => void>();
@@ -140,19 +142,19 @@ export function genericAdapter(store: WebStoreId): Adapter & { subscribe(listene
     if (canFetchCart()) for (const delay of [350, 1200, 2800, 6500]) setTimeout(() => void refetch(), delay);
   }
 
-  async function loadRecipe(refresh = false) {
+  const loadRecipe = __LOCAL_PILOT__ ? async () => {
     try {
-      const answer = await chrome.runtime.sendMessage({ type: "web-recipe", refresh }) as { recipe?: unknown } | undefined;
+      const answer = await chrome.runtime.sendMessage({ type: "web-recipe" }) as { recipe?: unknown } | undefined;
       const parsed = recipeSchema.safeParse(answer?.recipe);
       if (!disposed && parsed.success) { recipe = parsed.data; notify(); void refetch(); }
     } catch { /* The worker may be restarting. */ }
-  }
+  } : undefined;
 
   /**
    * Asks the server to learn a recipe from a masked outline of the cart (no text, prices, links or images),
    * then keeps it only if it reads the same number of lines the heuristic found.
    */
-  async function learn(region: Element, expectedRows: number) {
+  const learn = __LOCAL_PILOT__ ? async (region: Element, expectedRows: number) => {
     if (disposed || learning) return;
     learning = true;
     try {
@@ -165,7 +167,7 @@ export function genericAdapter(store: WebStoreId): Adapter & { subscribe(listene
       await chrome.runtime.sendMessage({ type: "recipe-result", works }).catch(() => {});
       if (works) { recipe = parsed.data; notify(); }
     } catch { /* Learning is best effort. */ }
-  }
+  } : undefined;
 
   const detect = () => {
     if (platform || document.readyState === "loading" || Date.now() - lastDetection < 2000) return;
@@ -173,7 +175,7 @@ export function genericAdapter(store: WebStoreId): Adapter & { subscribe(listene
     platform = detectPlatform();
     if (platform) void refetch();
   };
-  void loadRecipe();
+  void loadRecipe?.();
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", detect, { once: true, signal: lifecycle.signal });
   else detect();
   document.addEventListener("visibilitychange", () => {
@@ -236,13 +238,15 @@ export function genericAdapter(store: WebStoreId): Adapter & { subscribe(listene
           }
         }
         // A recipe that stops matching is reported, so the server re-learns it after a few failures.
-        if (document.readyState === "complete" && !unsureSince) {
+        if (__LOCAL_PILOT__ && document.readyState === "complete" && !unsureSince) {
           unsureSince = Date.now();
           void chrome.runtime.sendMessage({ type: "recipe-result", works: false }).catch(() => {});
         }
       }
       const result = heuristicCart(fallback(), evidence);
-      if (!drawer && result.rows.length && !result.confident && result.region && document.readyState === "complete") void learn(result.region, result.rows.length);
+      if (learn && !drawer && result.rows.length && !result.confident && result.region && document.readyState === "complete") {
+        void learn(result.region, result.rows.length);
+      }
       if (result.reading && (!drawer || result.confident) && complete(result.reading)) {
         unsureSince = 0;
         return result.reading;

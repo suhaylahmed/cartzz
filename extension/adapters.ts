@@ -1,6 +1,7 @@
 import { genericAdapter } from "./generic";
 import { currencyOf, isAddLabel, localizedDigits, moneyIn, parseMoney } from "./generic/dom";
 import { emptyCart } from "./generic/heuristic";
+import { isAddControl } from "./generic/product";
 import { type AmazonStore, type PriceCurrency, priceCurrency, storeCurrency, type AthleticStore, type CartStore, isWebStore, isAmazonStore, isAthleticStore, isMarketplaceStore, type MarketplaceStore, type Item, myntraBagKey, productImageUrl, productUrl, type Reading, type StoreId } from "../lib/cart";
 import { catalogEntry, marketCurrency, toMinor, type WebStoreId } from "../lib/web-stores";
 import { parseDelivery } from "../lib/delivery";
@@ -1488,7 +1489,7 @@ function desertcartAdapter(store: "desertcart" | WebStoreId = "desertcart"): Ada
       return false;
     },
     watchClick(target) {
-      return !!target.closest(cartButton + ", " + lines) || /^add to cart$/i.test(value(target.closest("button")) ?? "");
+      return !!target.closest(cartButton + ", " + lines) || !!isAddControl(target);
     },
     read() {
       const root = drawer();
