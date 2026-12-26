@@ -1,5 +1,6 @@
-import { comparisonProductUrl, comparisonResult, isCatalogUrl, type ComparisonInput, type ComparisonResult } from "@/lib/comparison";
-import { retailerProductUrl, type Item } from "@/lib/cart";
+import { comparisonMarket, comparisonProductUrl, comparisonResult, isCatalogUrl, type ComparisonInput, type ComparisonMode, type ComparisonResult } from "@/lib/comparison";
+import { isWebStore, retailerProductUrl, storeCurrency, type Item } from "@/lib/cart";
+import { tryProducts } from "@/lib/try-products";
 import { database } from "./db";
 import { dashboard, HttpError, rateLimit, repairSavedProductLink, savedProduct } from "./repository";
 import { agentEndpoint } from "./agent";
@@ -18,6 +19,9 @@ export async function compareCartItem(userId: string, input: ComparisonInput, si
   const item = cart?.items.find(entry => entry.key === input.itemKey)
     ?? cart?.wishlisted.find(entry => entry.key === input.itemKey);
   if (!item) throw new HttpError(404, "This item is no longer available.");
+  if (isWebStore(input.store) && (!streaming || offersOnly)) {
+    throw new HttpError(400, "This store uses the live price comparison stream.");
+  }
   if (streaming) return lookup(config, userId, input, item, signal, true, offersOnly);
 
   // Do not charge a second search when the same shopper reopens a card while its search is running.
@@ -31,6 +35,22 @@ export async function compareCartItem(userId: string, input: ComparisonInput, si
     }).finally(() => active.delete(key));
   active.set(key, job);
   return job;
+}
+
+export async function compareTryProduct(source: string, product: string, mode: ComparisonMode, fresh: boolean, signal: AbortSignal) {
+  const selected = tryProducts.find(({ item }) => item.key === product);
+  if (!selected) throw new HttpError(404, "This sample item is unavailable.");
+  const config = settings();
+  if (!config) throw new HttpError(503, "The price comparison service is not configured.");
+
+  await (await database()).transaction(async tx => {
+    await tx.query("delete from cartfolio.rate_buckets where expires_at < now()");
+    await rateLimit(tx, "try-compare-visitor", source, 8, 300_000);
+    const limit = Number(process.env.CARTFOLIO_TRY_DAILY_LIMIT ?? "48");
+    await rateLimit(tx, "try-compare-day", "global", Number.isSafeInteger(limit) && limit > 0 ? limit : 48, 86_400_000);
+    await rateLimit(tx, "compare-day", "global", dailyCap(), 86_400_000);
+  });
+  return requestOffers(config, { store: selected.store, itemKey: product, mode, fresh }, selected.item, signal, true, false);
 }
 
 export async function openSavedProduct(userId: string, itemId: string, signal: AbortSignal) {
@@ -55,17 +75,26 @@ export async function openSavedProduct(userId: string, itemId: string, signal: A
   return verified.data;
 }
 
+function dailyCap() {
+  const limit = Number(process.env.CARTFOLIO_COMPARE_DAILY_LIMIT ?? "100");
+  return Number.isSafeInteger(limit) && limit > 0 ? limit : 100;
+}
+
 async function lookup(config: NonNullable<ReturnType<typeof settings>>, userId: string, input: ComparisonInput,
   item: Item, signal: AbortSignal | undefined, streaming: boolean, offersOnly: boolean) {
-  const db = await database();
-  const limit = Number(process.env.CARTFOLIO_COMPARE_DAILY_LIMIT ?? "100");
-  const dailyCap = Number.isSafeInteger(limit) && limit > 0 ? limit : 100;
-  await db.transaction(async tx => {
+  await (await database()).transaction(async tx => {
     await tx.query("delete from cartfolio.rate_buckets where expires_at < now()");
     const perMinute = Number(process.env.CARTFOLIO_COMPARE_MINUTE_LIMIT ?? "8");
     await rateLimit(tx, "compare-account-minute", userId, Number.isSafeInteger(perMinute) && perMinute > 0 ? perMinute : 8, 60_000);
-    await rateLimit(tx, "compare-day", "global", dailyCap, 86_400_000);
+    await rateLimit(tx, "compare-day", "global", dailyCap(), 86_400_000);
   });
+  return requestOffers(config, input, item, signal, streaming, offersOnly);
+}
+
+async function requestOffers(config: NonNullable<ReturnType<typeof settings>>, input: ComparisonInput, item: Item,
+  signal: AbortSignal | undefined, streaming: boolean, offersOnly: boolean) {
+  const currency = item.priceCurrency ?? storeCurrency(input.store);
+  const market = comparisonMarket(input.store, currency);
   try {
     const response = await fetch(config.url, {
       method: "POST",
@@ -73,7 +102,8 @@ async function lookup(config: NonNullable<ReturnType<typeof settings>>, userId: 
         ...(offersOnly ? { "X-Cartfolio-Results": "offers-only" } : {}),
         Authorization: "Bearer " + config.token },
       body: JSON.stringify({ store: input.store, name: item.name, variant: item.variant, url: retailerProductUrl(item, input.store),
-        ...(streaming && !offersOnly ? { pricePaise: item.pricePaise, quantity: item.quantity, mode: input.mode ?? "exact", ...(input.query ? { query: input.query } : {}),
+        ...(streaming && !offersOnly ? { pricePaise: item.pricePaise, quantity: item.quantity, mode: input.mode ?? "exact",
+          ...(market ? { priceCurrency: currency, market } : {}), ...(input.query ? { query: input.query } : {}),
           ...(input.fresh ? { fresh: true } : {}) } : {}) }),
       // Allow the agent's 75-second deadline plus transfer time within the 90-second route limit.
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(streaming ? 85_000 : 25_000)])
@@ -91,6 +121,7 @@ async function lookup(config: NonNullable<ReturnType<typeof settings>>, userId: 
         headers: { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store, no-transform" },
       });
     }
+    if (streaming && !offersOnly) throw new Error("Price comparison stream unavailable");
     return comparisonResult.parse(await response.json());
   } catch (error) {
     if (error instanceof HttpError) throw error;

@@ -20,6 +20,7 @@ const qty = { shopify: 1, woo: 2, plain: 1 };
 const nikeQty = { us: 1, ca: 2 };
 let plateGone = false;
 let ridgeQuantity = 1;
+const groceryQuantity = { "blinkit.com": 0, "www.zepto.com": 0 };
 const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="90" height="90"/>';
 
 function shopifyCart() {
@@ -82,6 +83,36 @@ function nikeFixture(route, url) {
 function respond(route) {
   const url = new URL(route.request().url());
   if (url.hostname === "www.nike.com") return nikeFixture(route, url);
+  if (Object.hasOwn(groceryQuantity, url.hostname)) {
+    const zepto = url.hostname === "www.zepto.com";
+    const product = zepto ? "/pn/basmati/pvid/512341" : "/prn/basmati/prid/512341";
+    if (url.pathname === "/fixture-add") {
+      return route.fulfill({ body: String(++groceryQuantity[url.hostname]) });
+    }
+    const quantity = groceryQuantity[url.hostname];
+    const line = (url, key, name, quantity, price) => `<article data-cart-item-id="${key}">
+      ${zepto ? `<img src="https://cdn.zeptonow.com/production/${key}.png" width="50" height="50">` : ""}
+      <a href="${url}">${name}</a><span>₹${price}</span>
+      <input type="number" aria-label="Quantity" value="${quantity}"></article>`;
+    const drawerAttrs = zepto ? 'id="basket" role="dialog" data-vaul-drawer data-state="open"' : 'id="basket" class="cart-drawer"';
+    const drawer = `<aside ${drawerAttrs} hidden>${zepto ? "<header><span>Cart</span></header>" : `<h2>Cart (${quantity + 1} items)</h2>`}${
+      line("/prn/lentils/prid/512340", "512340", "Green Lentils", 1, 92)}${
+      quantity ? line(product, "512341", "Basmati Rice", quantity, 160) : ""}</aside>`;
+    return route.fulfill({ contentType: "text/html; charset=utf-8", body: page("", `
+      <header><button aria-label="My Cart" id="cart-button">My Cart <span>${quantity + 1}</span></button></header>
+      <main><h1>Basmati Rice</h1><button id="add-rice"${zepto ? ' data-mode="edlp" data-show-variant-selector="false">ADD' : ">Add to cart"}</button>
+      <p role="status" hidden>Added to cart</p></main>
+      ${drawer}<script>
+      document.querySelector("#cart-button").onclick = () => requestAnimationFrame(() => {
+        document.querySelector("#basket").hidden = false;
+      });
+      document.querySelector("#add-rice").onclick = async () => {
+        const quantity = Number(await (await fetch("/fixture-add")).text());
+        document.querySelector("#cart-button span").textContent = quantity + 1;
+        document.querySelector("[role=status]").hidden = false;
+      };
+      </script>`) });
+  }
   if (url.hostname === "ca.ridge.com") {
     if (url.pathname === "/cart.js") {
       const items = ridgeQuantity ? [{ key: "wallet:blue", product_title: "Ridge Test Wallet", quantity: ridgeQuantity,
@@ -202,6 +233,28 @@ try {
   await popup.locator("#popular-wrap summary").click();
   await popup.getByRole("switch", { name: "AJIO", checked: true }).waitFor();
   await popup.getByRole("switch", { name: "Amazon", exact: true, checked: true }).waitFor();
+  const blinkit = await browser.newPage();
+  await blinkit.goto("https://blinkit.com/prn/basmati/prid/512341");
+  await blinkit.bringToFront();
+  await blinkit.getByRole("button", { name: "Add to cart", exact: true }).click();
+  await web.bringToFront();
+  const firstDrawerAdd = await until(async () => {
+    const state = await cart("web:blinkit.com");
+    return state?.items.length === 2 && state.items;
+  }, "background grocery drawer capture after an add");
+  assert.deepEqual(firstDrawerAdd.map(line => line.name).sort(), ["Basmati Rice", "Green Lentils"]);
+  const firstHistory = await (await browser.request.get(origin + "/api/history?store=web%3Ablinkit.com")).json();
+  assert.deepEqual(firstHistory.entries.map(entry => [entry.kind, entry.item.name]), [["added", "Basmati Rice"]]);
+  await blinkit.close();
+  const zepto = await browser.newPage();
+  await zepto.goto("https://www.zepto.com/pn/basmati/pvid/512341");
+  await zepto.bringToFront();
+  await zepto.getByRole("button", { name: "ADD", exact: true }).click();
+  await web.bringToFront();
+  const zeptoItem = await until(async () => (await cart("web:zepto.com"))?.items.find(item => item.name === "Basmati Rice"),
+    "Zepto background dialog capture from its short add control");
+  assert.equal(zeptoItem.imageUrl, "https://cdn.zeptonow.com/production/512341.png");
+  await zepto.close();
   for (const brand of ["walmart", "target"]) {
     await popup.locator(`summary:has(#${brand}-status)`).click();
     const label = brand === "walmart" ? "Walmart" : "Target";
@@ -382,6 +435,42 @@ try {
   assert.ok(await web.locator(".store-monogram").count() >= 1);
   assert.equal(await web.getByText("Plain Store", { exact: false }).count(), 0);
   await web.screenshot({ path: resolve(process.env.CARTFOLIO_SCREENSHOT_DIR || temp, "web-stores-dashboard.png"), fullPage: true });
+
+  await web.getByRole("navigation", { name: "Dashboard", exact: true }).getByRole("button", { name: "History", exact: true }).click();
+  const activity = web.getByRole("region", { name: "All activity" });
+  for (const name of ["Canadian mug", "Basmati Rice", "Fixture Trainer"]) {
+    await activity.getByText(name, { exact: true }).first().waitFor();
+  }
+  const filter = web.getByRole("button", { name: /^Filter by retailer,/ });
+  const filterList = web.getByRole("listbox", { name: "Filter by retailer" });
+  await filter.focus();
+  await web.keyboard.press("ArrowDown");
+  await filterList.getByRole("option", { name: "All retailers", selected: true }).waitFor();
+  await web.keyboard.press("b");
+  await web.keyboard.press("Enter");
+  const blinkitHistory = web.getByRole("region", { name: "Blinkit activity" });
+  await blinkitHistory.getByText("Basmati Rice", { exact: true }).waitFor();
+  assert.equal(await blinkitHistory.getByText("Canadian mug", { exact: true }).count(), 0);
+  const grocery = await browser.newPage();
+  await grocery.goto("https://blinkit.com/prn/basmati/prid/512341");
+  await grocery.bringToFront();
+  await grocery.getByRole("button", { name: "Add to cart", exact: true }).click();
+  await web.bringToFront();
+  await blinkitHistory.getByText("Quantity changed", { exact: true }).waitFor();
+  await grocery.close();
+  await filter.click();
+  await filterList.getByRole("option", { name: "All retailers", exact: true }).click();
+  await activity.getByText("Canadian mug", { exact: true }).waitFor();
+  if (process.env.CARTFOLIO_SCREENSHOT_DIR) {
+    await web.setViewportSize({ width: 1400, height: 960 });
+    await web.screenshot({ path: resolve(process.env.CARTFOLIO_SCREENSHOT_DIR, "cart-history-desktop.png"), fullPage: true });
+    await web.setViewportSize({ width: 390, height: 844 });
+    assert(await web.evaluate(() => document.documentElement.scrollWidth === innerWidth));
+    await web.getByRole("navigation", { name: "Retailers", exact: true }).waitFor({ state: "hidden" });
+    await web.screenshot({ path: resolve(process.env.CARTFOLIO_SCREENSHOT_DIR, "cart-history-mobile.png"), fullPage: true });
+    await web.setViewportSize({ width: 320, height: 740 });
+    assert(await web.evaluate(() => document.documentElement.scrollWidth === innerWidth));
+  }
   console.log("Web store regression passed.");
 } finally {
   await browser?.close();

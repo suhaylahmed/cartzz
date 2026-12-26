@@ -12,8 +12,9 @@ REGIONS = {
 }
 
 
-def market_day(currency):
-    return datetime.now(ZoneInfo(REGIONS[currency][1])).date()
+def market_day(currency, time_zone=None):
+    default_zone = REGIONS.get(currency, ("en", "UTC", None))[1]
+    return datetime.now(ZoneInfo(time_zone or default_zone)).date()
 
 
 TRADEMARKS = str.maketrans("™®©℠", "    ")  # Otherwise "FlowState™" is read as "flowstatetm".

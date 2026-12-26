@@ -1,12 +1,11 @@
 import type { PriceCurrency } from "../../lib/cart";
 import { genericCartPath } from "../config";
-import { absoluteUrl, amounts, currencyOf, hash, imageSource, jsonLdProducts, textOf, tidy, visible } from "./dom";
+import { absoluteUrl, amounts, currencyOf, hash, imageSource, isAddLabel, jsonLdProducts, textOf, tidy, visible } from "./dom";
 
 /** What a shopper added, for the dashboard to show until the cart read lands. */
 export type GenericPreview = { key: string; name: string; pricePaise: number | null; priceCurrency: PriceCurrency; url: string | null; imageUrl: string | null };
 
 const controls = "button, [role=button], input[type=submit], input[type=button], a";
-const addLabel = /^(?:\+\s*)?(?:add\s+(?:item|to\s+(?:my\s+|your\s+|the\s+)?(?:shopping\s+)?(?:cart|bag|basket|trolley))|move to (?:cart|bag|basket)|in den warenkorb|ajouter (?:au|dans le) panier|(?:añadir|agregar) al carrito|aggiungi al carrello|adicionar ao carrinho|в корзину|أضف إلى السلة|カートに入れる)(?![\p{L}\p{N}])/iu;
 const bareAdd = /^(?:\+\s*)?add$/i;
 
 export function controlFor(target: Element) {
@@ -16,11 +15,11 @@ export function controlFor(target: Element) {
 
 function controlLabel(control: HTMLElement) {
   const value = control instanceof HTMLInputElement ? control.value : null;
-  return tidy(control.getAttribute("aria-label") ?? value ?? control.innerText ?? control.textContent)?.slice(0, 80) ?? "";
+  return tidy(control.getAttribute("aria-label") ?? value ?? control.innerText ?? control.textContent)?.slice(0, 260) ?? "";
 }
 
-/** Whether a click is on an add-to-cart control. A bare "ADD" counts only on a product card that shows a price. */
-export function isAddControl(target: Element, custom?: string | null) {
+/** Whether a click is on an add-to-cart control. A bare "ADD" needs a product card or a known store control. */
+export function isAddControl(target: Element, custom?: string | null, bareSelector?: string) {
   const control = controlFor(target);
   if (!control || control.closest("header, nav, footer") || (control as HTMLButtonElement).disabled) return null;
   const label = controlLabel(control);
@@ -29,8 +28,8 @@ export function isAddControl(target: Element, custom?: string | null) {
   }
   const id = [control.getAttribute("data-testid"), control.getAttribute("data-test"), control.getAttribute("name")]
     .find(value => value && /^(?:add-to-(?:cart|bag|basket)|addtocart)(?:[-_].*)?$/i.test(value));
-  if (id || addLabel.test(label)) return control;
-  if (bareAdd.test(label) && productCard(control)) return control;
+  if (id || isAddLabel(label)) return control;
+  if (bareAdd.test(label) && ((bareSelector && control.matches(bareSelector)) || productCard(control))) return control;
   return null;
 }
 
@@ -108,6 +107,17 @@ export function cartBadgeCount(custom?: string | null) {
     if (genericCartPath.test(path) || /\b(?:cart|bag|basket|trolley)\b/i.test(label)) read(node);
   }
   return counts.size === 1 ? [...counts][0] : null;
+}
+
+/** Opens a drawer-only store's cart from its own header. Ignore ambiguous or checkout controls. */
+export function openCartDrawer() {
+  const controls = [...document.querySelectorAll("button, [role=button]")].filter(control => {
+    if (!(control instanceof HTMLElement) || !visible(control) || control.matches("[disabled], [aria-disabled=true], [type=submit]")) return false;
+    if (control.closest("header, nav, [role=banner]") &&
+        /^(?:open |view )?(?:(?:my|your|shopping) )?cart(?:\s*\(?(?:\d+ items?|\d+)\)?)?$/i.test(controlLabel(control))) return true;
+    return /^(?:cart-icon|cart-btn|cart-button|open-cart)$/i.test(control.getAttribute("data-testid") ?? "");
+  });
+  if (controls.length === 1 && controls[0] instanceof HTMLElement) controls[0].click();
 }
 
 const addedMessage = /\b(?:added to (?:your |the )?(?:shopping )?(?:cart|bag|basket|trolley)|item added|added successfully|successfully added|in (?:your |the )?(?:cart|bag|basket) now|zum warenkorb hinzugefügt|ajouté au panier)\b/i;

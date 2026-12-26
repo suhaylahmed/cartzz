@@ -1,17 +1,25 @@
 import { z } from "zod";
-import { priceCurrency, storeId } from "./cart";
+import { cartStore, marketTimeZone, priceCurrency, storeCurrency, type CartStore, type PriceCurrency } from "./cart";
+import { defaultCurrencyMarket, isWebStore, marketCurrency, marketName, storeMarket } from "./web-stores";
 
-export const comparisonStore = storeId;
 export const comparisonMode = z.enum(["exact", "similar", "used"]);
 export type ComparisonMode = z.infer<typeof comparisonMode>;
 export const comparisonInput = z.strictObject({
-  store: comparisonStore, itemKey: z.string().min(1).max(180),
+  store: cartStore, itemKey: z.string().min(1).max(180),
   // Live price agent: which search to run, and the shopper's own search wording when they edit it.
   mode: comparisonMode.optional(), query: z.string().trim().min(2).max(200).optional(),
   // "Try again": run a fresh check instead of replaying one the agent finished in the last few minutes.
   fresh: z.boolean().optional(),
 });
 export type ComparisonInput = z.infer<typeof comparisonInput>;
+
+export function comparisonMarket(store: CartStore, currency: PriceCurrency) {
+  if (!isWebStore(store) && currency === storeCurrency(store)) return undefined;
+  const storefront = isWebStore(store) ? storeMarket(store) : undefined;
+  // A storefront can show prices in another currency, especially on worldwide marketplaces.
+  const market = storefront && marketCurrency(storefront) === currency ? storefront : defaultCurrencyMarket(currency);
+  return market ? { country: market.toUpperCase(), name: marketName(market), timeZone: marketTimeZone(market) } : undefined;
+}
 
 export const comparisonUrl = z.url().max(4000).refine(value => {
   const url = new URL(value);

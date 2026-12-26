@@ -12,6 +12,12 @@ const token = randomBytes(32).toString("hex");
 const product = { name: "Acme Phone X", variant: "Navy, 256 GB" };
 const asin = "B012345678";
 const productUrl = "https://www.amazon.in/dp/" + asin;
+const aliStore = "web:aliexpress.com";
+const aliItem = { key: "ali-reel", name: "Baitcasting Fishing Reel", variant: "Left hand", quantity: 1,
+  pricePaise: 8396, priceCurrency: "CAD", url: "https://www.aliexpress.com/item/1005009867517367.html", delivery: null };
+const savedStore = "web:gear-shop.jp";
+const savedItem = { key: "saved-reel", name: "Compact Fishing Reel", variant: null, quantity: 1,
+  pricePaise: 4990, priceCurrency: "JPY", url: "https://www.gear-shop.jp/products/compact-reel", delivery: null };
 const now = new Date().toISOString();
 const today = now.slice(0, 10);
 const offer = (id, rupees, changes = {}) => ({
@@ -33,6 +39,15 @@ const agent = createServer(async (req, res) => {
   send({ type: "plan", query: "Acme Phone X 256 GB Navy", edited: false, identity: "Acme · Phone X · Navy · 256 GB", kind: "model" });
   send({ type: "step", id: "s1", status: "done", kind: "search", label: "Cartzz found 9 sources", detail: "4 searches" });
   await pause(300);
+  if (input.store === aliStore || input.store === savedStore) {
+    const canadian = input.store === aliStore;
+    const match = { title: input.name, variant: input.variant, shippingPaise: 0, shippingText: "Free shipping" };
+    send({ type: "offer", offer: offer("regional", 0, { ...match, store: "Regional Store",
+      priceCurrency: canadian ? "CAD" : "JPY", pricePaise: canadian ? 7499 : 4690 }) });
+    send({ type: "offer", offer: offer("us", 0, { ...match, store: "US Store", priceCurrency: "USD", pricePaise: 4999 }) });
+    send({ type: "done", checked: 2, found: 2 });
+    return res.end();
+  }
   if (input.mode === "used") { // A search that finds nothing.
     send({ type: "done", checked: 6, found: 0, cachedAt: new Date(Date.now() - 4 * 60_000).toISOString() });
     return res.end();
@@ -55,6 +70,7 @@ const port = 3093;
 const origin = "http://127.0.0.1:" + port;
 const env = { ...process.env, CARTFOLIO_DEMO: "1", CARTFOLIO_FIXTURES: "1", NEXT_TELEMETRY_DISABLED: "1",
   NEXT_PUBLIC_APP_ORIGIN: origin, CARTFOLIO_COMPARE_ENABLED: "1", CARTFOLIO_AGENT_TOKEN: token,
+  CARTFOLIO_COMPARE_MINUTE_LIMIT: "12", CARTFOLIO_COMPARE_DAILY_LIMIT: "100",
   CARTFOLIO_AGENT_URL: "http://127.0.0.1:" + agent.address().port };
 delete env.CARTFOLIO_DEMO_DATA; // In-memory database.
 delete env.CARTFOLIO_DEMO_SECRET;
@@ -88,6 +104,15 @@ try {
     ],
   }, device)).status(), 200);
 
+  for (const [store, items, saved] of [[aliStore, [aliItem], []], [savedStore, [], [savedItem]]]) {
+    const consent = await post("extension/consent", { store, enabled: true }, device);
+    assert.equal(consent.status(), 200);
+    assert.equal((await post("extension/observe", {
+      id: randomUUID(), store, sequence: 1, revision: (await consent.json()).revision, documentStartedAt: Date.now(),
+      capturedAt: new Date().toISOString(), kind: "snapshot", items, saved,
+    }, device)).status(), 200);
+  }
+
   const myntra = await post("extension/consent", { store: "myntra", enabled: true }, device);
   const wish = { name: "Weekend Shirt", key: "style:123456", variant: null, quantity: 1,
     pricePaise: 89_900, url: "https://www.myntra.com/shirts/brand/weekend-shirt/123456/buy", delivery: null };
@@ -112,7 +137,7 @@ try {
   await retailerPage.getByRole("heading", { name: "Acme Phone X at Amazon" }).waitFor();
   assert.equal(retailerPage.url(), productUrl);
   await retailerPage.close();
-  for (const viewport of [{ width: 1280, height: 1000 }, { width: 390, height: 844 }]) {
+  for (const viewport of [{ width: 1280, height: 1000 }, { width: 320, height: 720 }, { width: 390, height: 844 }]) {
     await page.setViewportSize(viewport);
     for (const layout of ["List view", "Grid view"]) {
       await page.getByRole("button", { name: layout, exact: true }).click();
@@ -208,7 +233,46 @@ try {
   assert.equal(requests.length, 6);
   assert.equal(requests.at(-1).store, "myntra");
   assert.equal(requests.at(-1).name, wish.name);
-  console.log("Verified cart, details and wishlist choices, keyboard focus, mobile, ranking, per-mode requests and refresh.");
+  await choose("Close price comparison");
+
+  const retailers = page.getByRole("navigation", { name: "Retailers" });
+  await page.getByRole("navigation", { name: "Dashboard" }).getByRole("button", { name: "All carts", exact: true }).click();
+  await page.getByRole("button", { name: "Expand AliExpress cart", exact: true }).click();
+  const aliCart = page.getByRole("list", { name: "AliExpress cart items" });
+  const aliCompare = aliCart.getByRole("button", { name: "Find better deals for " + aliItem.name, exact: true });
+  await aliCompare.locator(".deals-icon .lucide-tag").waitFor();
+  await aliCompare.click();
+  await panel.getByText("What are you looking for?").waitFor();
+  await choose("Close price comparison");
+  await aliCart.getByRole("button", { name: "View details for " + aliItem.name, exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Find better deals for " + aliItem.name }).click();
+  await choose("Same product");
+  await panel.getByText("Lowest confirmed total", { exact: true }).first().waitFor();
+  await panel.locator(".lc-highlight-note").getByText("CAD\u00a08.97 below your cart price including stated delivery", { exact: true }).waitFor();
+  assert.equal(await panel.getByText("US Store", { exact: true }).count(), 0, "Skip offers in a different currency");
+  const aliRequest = requests.at(-1);
+  assert.deepEqual([aliRequest.store, aliRequest.url, aliRequest.variant, aliRequest.pricePaise, aliRequest.priceCurrency,
+    aliRequest.market.country], [aliStore, aliItem.url, aliItem.variant, 8396, "CAD", "CA"]);
+  await panel.getByRole("button", { name: "Save", exact: true }).click();
+  await panel.getByRole("textbox", { name: "New list name" }).fill("Fishing gear");
+  const saveResponse = page.waitForResponse(response => response.url().endsWith("/api/saved/add"));
+  await panel.getByRole("button", { name: "Create", exact: true }).click();
+  const savedResponse = await saveResponse;
+  assert.equal(savedResponse.status(), 201);
+  const { offer: savedOffer } = savedResponse.request().postDataJSON();
+  assert.equal(savedOffer.foundIn, aliStore);
+  assert.equal(savedOffer.priceCurrency, "CAD");
+  await choose("Close price comparison");
+
+  await retailers.getByRole("button", { name: "Gear Shop", exact: true }).click();
+  await page.getByRole("list", { name: /^Saved for later/ })
+    .getByRole("button", { name: "Find better deals for " + savedItem.name }).click();
+  await choose("Same product");
+  await panel.locator(".lc-highlight-note").getByText("JPY\u00a0300 below your saved price including stated delivery", { exact: true }).waitFor();
+  const japanRequest = requests.at(-1);
+  assert.deepEqual([japanRequest.store, japanRequest.pricePaise, japanRequest.priceCurrency, japanRequest.market.country],
+    [savedStore, 4990, "JPY", "JP"]);
+  console.log("Verified cart, details, wishlist and saved-for-later comparisons, including AliExpress in CAD and a custom store in JPY.");
 } finally {
   await browser?.close();
   app.kill();

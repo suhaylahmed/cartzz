@@ -72,7 +72,7 @@ try {
   await cp(process.env.CARTFOLIO_EXTENSION_DIR || resolve(directory, "demo"), testExtension, { recursive: true });
   const manifestPath = resolve(testExtension, "manifest.json");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
-  const amazonPermissions = amazonStoreIds.flatMap(storePermissionPatterns);
+  const amazonPermissions = [...amazonStoreIds.flatMap(storePermissionPatterns), "https://www.amazon.fr/*", "https://amazon.fr/*"];
   const flipkartPermissions = ["https://www.flipkart.com/*", "https://flipkart.com/*"];
   assert(manifest.host_permissions.includes("https://*/*"));
   assert(storeIds.flatMap(storePermissionPatterns).every(pattern => manifest.host_permissions.includes(pattern)));
@@ -99,6 +99,18 @@ try {
   await context.route("https://www.amazon.com/**", route => route.fulfill({
     contentType: "text/html", body: "<h1>Your Amazon Cart is empty</h1>"
   }));
+  await context.route("https://www.amazon.fr/**", route => {
+    if (!new URL(route.request().url()).pathname.startsWith("/dp/")) {
+      return route.fulfill({ status: 503, body: "Cart temporarily unavailable" });
+    }
+    return route.fulfill({ contentType: "text/html; charset=utf-8", body: `<div id="dp">
+      <h1 id="productTitle">Lampe de test</h1><span class="a-price"><span class="a-offscreen">12,99 €</span></span>
+      <button id="add-to-cart-button">Ajouter au panier</button>
+      </div><div id="NATC_SMART_WAGON_CONF_MSG_SUCCESS"></div>
+      <script>document.querySelector("button").onclick = () => setTimeout(() => {
+        document.querySelector("#NATC_SMART_WAGON_CONF_MSG_SUCCESS").textContent = "Ajouté au panier";
+      }, 100);</script>` });
+  });
   await context.route("https://www.amazon.in/**", async route => {
     const url = new URL(route.request().url());
     const kind = url.pathname.includes("/cart/") ? "cart" : url.pathname.endsWith(asins.toast) ? "toast"
@@ -308,15 +320,21 @@ try {
   }
   await web.getByRole("button", { name: "Store history", exact: true }).click();
   await web.getByRole("heading", { name: "Cart history" }).waitFor();
-  const amazonHistory = web.getByRole("region", { name: "Amazon observed changes" });
+  const amazonHistory = web.getByRole("region", { name: "Amazon activity" });
   await amazonHistory.getByText("Test lamp", { exact: true }).waitFor();
+  const retailerFilter = web.getByRole("button", { name: /^Filter by retailer,/ });
+  assert.equal(await retailerFilter.innerText(), "Amazon");
+  await web.getByRole("navigation", { name: "Dashboard" }).getByRole("button", { name: "History", exact: true }).click();
+  assert.equal(await retailerFilter.innerText(), "All retailers");
+  await web.getByRole("region", { name: "All activity" }).getByText("Test lamp", { exact: true }).waitFor();
   if (qaDir) {
     assert(await web.evaluate(() => document.documentElement.scrollWidth === innerWidth));
     await web.setViewportSize({ width: 1400, height: 960 });
     await web.screenshot({ path: resolve(qaDir, "cartfolio-history-desktop.png"), fullPage: true });
   }
-  await web.getByRole("navigation", { name: "History by retailer" }).getByRole("button", { name: "Myntra" }).click();
-  await web.getByRole("heading", { name: "No cart changes yet" }).waitFor();
+  await retailerFilter.click();
+  await web.getByRole("listbox", { name: "Filter by retailer" }).getByRole("option", { name: "Amazon", exact: true }).click();
+  await amazonHistory.getByText("Test lamp", { exact: true }).waitFor();
   await web.getByRole("navigation", { name: "Dashboard" }).getByRole("button", { name: "Settings", exact: true }).click();
   await web.getByRole("heading", { name: "Settings", exact: true }).waitFor();
   await web.getByRole("button", { name: "Delete cart data", exact: true }).click();
@@ -352,6 +370,17 @@ try {
   canadaQuantity = 0;
   await canadaTab.reload();
   await until(async () => (await canadaCart()).items.length === 0, "Amazon Canada cart removal");
+
+  const franceTab = await context.newPage();
+  await franceTab.goto("https://www.amazon.fr/dp/" + asins.lamp);
+  await franceTab.bringToFront();
+  await franceTab.getByRole("button", { name: "Ajouter au panier" }).click();
+  await web.bringToFront();
+  await until(async () => {
+    const history = await (await context.request.get(origin + "/api/history")).json();
+    return history.entries.some(entry => entry.store === "web:amazon.fr" && entry.kind === "added" &&
+      entry.item.key === asins.lamp && entry.item.priceCurrency === "EUR" && entry.item.pricePaise === 1299);
+  }, "Amazon France confirmation in the combined history while its cart is unavailable");
   console.log("Verified Amazon capture from results and product pages, including a compact button and a confirmation while the cart is unavailable.");
 } finally {
   if (context) {

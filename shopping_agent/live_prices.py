@@ -19,7 +19,7 @@ from . import permissions, stores, wording
 from .merchants import merchant_registry, verified_seller
 from .providers import AgentError
 from .products import FIELDS, REGIONS, accessory_words, assess, measures, normalize, size_gap, head_words, selected_options, singular, suffixed_code, category, contains, market_day, profile, NON_SHOP, source_score
-from .pricing import (allows_bare_dollars, minor_units, visible_market_prices, select_price,
+from .pricing import (allows_bare_dollars, minor_digits, minor_factor, minor_units, visible_market_prices, select_price,
                       verified_shipping, amount_in, condition_of, direct_row)
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -478,7 +478,8 @@ def product_url(url):
     return url
 
 
-def listing_links(page, base, words, tiers_matter=True, target="", any_word=False, budget=None, own=(), picks=(), labels=None):
+def listing_links(page, base, words, tiers_matter=True, target="", any_word=False, budget=None, own=(), picks=(), labels=None,
+                  currency="INR"):
     """Rank same-store product links by how closely the label and slug match the target.
 
     any_word: one of the words is enough (browsing by kind of product); more matching words still rank higher.
@@ -510,7 +511,9 @@ def listing_links(page, base, words, tiers_matter=True, target="", any_word=Fals
         tokens = label_words | {singular(word) for word in product_words(re.sub(r"[-_]", " ", path))}
         tiers = set(TIER.findall(squash(label))) - words if tiers_matter else set()
         price = LABEL_PRICE.search(label)
-        amount = minor_units(price[1].replace(",", "")) if price and budget else None
+        amount = min(visible_market_prices(label, currency), default=None) if budget else None
+        if amount is None and price and budget:
+            amount = minor_units(price[1].replace(",", ""), currency)
         if amount:  # Often a link of its own, beside the one with the name. The first price is the current one.
             prices.setdefault(url, amount)
         hits = len(words & tokens)
@@ -591,6 +594,7 @@ def section_heading(text, match):
 
 def page_evidence(page, url, item):
     """Structured data, meta tags and a focused window of sanitized page text, in a form Gemini can read."""
+    currency = item.get("currency", "INR")
     products = []
     item_list = article = False
     collection = bool(page.css("body.woocommerce-shop, body.post-type-archive-product, body.tax-product_cat"))
@@ -628,7 +632,8 @@ def page_evidence(page, url, item):
                 entry["seller"] = seller
             if len(offers) < 6:  # What Gemini reads stays short; the checks below use every offer.
                 offers.append(entry)
-            amount = minor_units(offer.get("price")) if "Offer" in types(offer) else None
+            offer_currency = str(offer.get("priceCurrency") or "").upper()
+            amount = minor_units(offer.get("price"), offer_currency or currency) if "Offer" in types(offer) else None
             if not amount:
                 continue
             ld_prices.add(amount)
@@ -636,7 +641,7 @@ def page_evidence(page, url, item):
                              if isinstance(offer.get(key), (str, int)))
             seller_info = offer.get("seller")
             seller_id = (seller_info.get("@id") or seller_info.get("url")) if isinstance(seller_info, dict) else ""
-            ld_offers.append({"amount": amount, "seller_id": str(seller_id or ""), "currency": str(offer.get("priceCurrency") or "").upper(),
+            ld_offers.append({"amount": amount, "seller_id": str(seller_id or ""), "currency": offer_currency,
                               "label": label[:600], "seller": seller, "condition": condition_of(offer.get("itemCondition")),
                               "stock": stock_of(offer.get("availability"))})
         structured.append({"name": text_of(product.get("name"))[:300], "brand": text_of(product.get("brand"))[:80],
@@ -698,7 +703,6 @@ def page_evidence(page, url, item):
     head = body[:6000]
     status = getattr(page, "status", 200)
     blocked = status in (401, 403, 429, 503) or bool(REFUSED_PATH.search(urlsplit(url).path) or LOGIN_PATH.search(urlsplit(url).path)) or (len(body) < 6000 and bool(BLOCKED.search(head)))
-    currency = item.get("currency", "INR")
     # Prices of related products below the listing don't count: the product's own price may need a browser render.
     visible_price = (RUPEES.search(focus) if currency == "INR" else visible_market_prices(focus, currency) or
                      (allows_bare_dollars(url, currency, focus) and visible_market_prices(focus, currency, bare_dollars=True)))
@@ -761,6 +765,12 @@ class Gemini:
     search_name = "Brave"
     market = "India"
     currency = "INR"
+    country = None
+    time_zone = None
+
+    @property
+    def search_country(self):
+        return self.country or REGIONS.get(self.currency, ("en", "UTC", None))[2]
 
     def __init__(self, client):
         self.client = client
@@ -833,9 +843,16 @@ class Gemini:
         if sites:
             query += " (" + " OR ".join(f"site:{host}" for host in sites) + ")"
         try:
-            response = await self.client.get("https://api.search.brave.com/res/v1/web/search",
+            endpoint = "https://api.search.brave.com/res/v1/web/search"
+            country = self.search_country
+            params = {"q": query, "count": 16, **({"country": country} if country else {})}
+            response = await self.client.get(endpoint,
                 headers={"X-Subscription-Token": key}, timeout=12,
-                params={"q": query, "country": REGIONS[self.currency][2], "count": 16})
+                params=params)
+            if country and response.status_code in (400, 422):
+                # Search discovery may not support a storefront's country. Price verification still uses its currency.
+                response = await self.client.get(endpoint, headers={"X-Subscription-Token": key}, timeout=12,
+                    params={"q": f"{query} {self.market} {self.currency}", "count": 16})
             response.raise_for_status()
             results = response.json().get("web", {}).get("results", [])
             return [query], [(r["url"], r.get("title", "")) for r in results if isinstance(r.get("url"), str)], None
@@ -867,7 +884,7 @@ class Gemini:
         """Products a shopper would compare with this one: rivals from other brands, and the brand's own other models."""
         product = {"type": "OBJECT", "properties": {"brand": {"type": "STRING"}, "model": {"type": "STRING"}},
                    "required": ["brand", "model"]}
-        cost = f"\nCart price: {self.currency} {price / 100:.2f}" if price else ""
+        cost = f"\nCart price: {self.currency} {price / minor_factor(self.currency):.{minor_digits(self.currency)}f}" if price else ""
         data = await self.generate({
             "systemInstruction": {"parts": [{"text": ALTERNATIVES_INSTRUCTIONS.format(market=self.market)}]},
             "contents": [{"role": "user", "parts": [{"text": title + cost}]}],
@@ -882,7 +899,7 @@ class Gemini:
             raise Stop("The rival products couldn't be named.") from None
 
     async def read_pages(self, target, mode, pages, named=None, product_type=None):
-        today = market_day(self.currency)
+        today = market_day(self.currency, self.time_zone)
         schema = {"type": "ARRAY", "items": {"type": "OBJECT", "properties": {
             "page": {"type": "INTEGER"},
             "is_listing": {"type": "BOOLEAN"},
@@ -1032,7 +1049,8 @@ def sole_values(focus, named, selected):
     return "".join(" " + value for value in found)
 
 
-def verified_offer(row, evidence, url, via, cart_host, mode="exact", named=None, generic=False, target=None, currency="INR", product=None, merchants=None, options=()):
+def verified_offer(row, evidence, url, via, cart_host, mode="exact", named=None, generic=False, target=None, currency="INR", product=None, merchants=None, options=(),
+                   time_zone=None):
     """Keep only values the listing itself supports, and only offers that fit the mode. Returns (offer, reason).
 
     named: the variant attributes the cart title states ({"color": "Navy", ...}), or None for an edited search.
@@ -1048,10 +1066,11 @@ def verified_offer(row, evidence, url, via, cart_host, mode="exact", named=None,
     if not row.get("is_listing") and mode != "used":
         # The page's own product data (one product, a price and stock) or a priced page with an add button is a listing.
         prices = {o["amount"] for o in evidence["ld_offers"] if o["currency"] == currency and o["stock"]}
-        if len(prices) == 1 or (minor_units(row.get("price_inr")) and ADD_BUTTON.search(evidence["focus"])):
+        extracted_price = minor_units(row.get("price_inr"), currency)
+        if len(prices) == 1 or (extracted_price and ADD_BUTTON.search(evidence["focus"])):
             row = {**row, "is_listing": True}
-            if not minor_units(row.get("price_inr")):
-                row["price_inr"] = Decimal(next(iter(prices))) / 100
+            if not extracted_price:
+                row["price_inr"] = Decimal(next(iter(prices))) / minor_factor(currency)
     if not row.get("is_listing"):
         return None, "Not a listing" if mode == "used" else "Not a store listing"
     same_model = bool(row.get("same_model"))
@@ -1197,10 +1216,11 @@ def verified_offer(row, evidence, url, via, cart_host, mode="exact", named=None,
     if mode == "similar" and named is not None and same_model and not conflict:
         return None, "Same item as your cart (see Exact match)"
 
-    mrp = minor_units(row.get("mrp_inr"))
-    offer = minor_units(row.get("offer_price_inr"))
+    factor = minor_factor(currency)
+    mrp = minor_units(row.get("mrp_inr"), currency)
+    offer = minor_units(row.get("offer_price_inr"), currency)
     mrp_paise = mrp if (mrp and mrp > price_minor and amount_in(mrp, evidence["focus"], currency, url)
-                        and near(evidence["focus"], price_minor // 100, mrp // 100)) else None
+                        and near(evidence["focus"], price_minor // factor, mrp // factor)) else None
     offer_text = on_page(row.get("offer_text"), evidence)[:120]
     offer_paise = offer if (offer and offer < price_minor and amount_in(offer, offer_text, currency, url)
                             and re.search(r"buy at|offer|coupon|card|cashback", offer_text, re.I)) else None
@@ -1219,7 +1239,7 @@ def verified_offer(row, evidence, url, via, cart_host, mode="exact", named=None,
         try:
             start = date.fromisoformat(str(row.get("delivery_from")))
             end = date.fromisoformat(str(row.get("delivery_to")))
-            today = market_day(currency)
+            today = market_day(currency, time_zone)
             if today <= start <= end <= today + timedelta(days=45):
                 delivery = {"from": start.isoformat(), "to": end.isoformat()}
         except ValueError:
@@ -1501,8 +1521,9 @@ class OpenAIPriceProvider(Gemini):
         return {"candidates": [{"content": {"parts": [{"text": text}]}}]}
 
     async def find_listings(self, prompt, sites=()):
-        tool = {"type": "web_search", "search_context_size": "low",
-                "user_location": {"type": "approximate", "country": REGIONS[self.currency][2]}}
+        tool = {"type": "web_search", "search_context_size": "low"}
+        if country := self.search_country:
+            tool["user_location"] = {"type": "approximate", "country": country}
         body = {"input": prompt + " Return a concise list with source citations.",
                 "tool_choice": {"type": "web_search"},
                 "include": ["web_search_call.action.sources"], "max_output_tokens": 1800}
@@ -1532,6 +1553,15 @@ class LiveRun:
     def __init__(self, item, mode="exact", query=None, fresh=False):
         self.item = item
         self.market, self.currency = price_market(item.get("store"))
+        market = item.get("market") or {}
+        self.market = market.get("name") or self.market
+        self.currency = item.get("priceCurrency") or self.currency
+        self.locale, self.time_zone, self.country = REGIONS.get(self.currency, ("en", "UTC", None))
+        if country := market.get("country"):
+            if country != self.country:
+                self.locale = "en-" + country
+            self.country = country
+        self.time_zone = market.get("timeZone") or self.time_zone
         self.mode = mode if mode in PER_HOST else "exact"
         self.user_query = re.sub(r"\s+", " ", query or "").strip()[:200] or None
         self.target = product_title(item)
@@ -1549,7 +1579,7 @@ class LiveRun:
         self.missed = 0  # Pages that timed out or couldn't be read. A few of these don't make a run partial.
         self.listeners = set()
         self.origin = clean_url(item.get("url")) if not self.user_query else None
-        self.cache_key = ("v2", os.getenv("CARTFOLIO_AI_PROVIDER"), self.currency, item.get("store"), self.mode,
+        self.cache_key = ("v2", os.getenv("CARTFOLIO_AI_PROVIDER"), self.currency, self.country, self.time_zone, item.get("store"), self.mode,
                           item.get("quantity", 1), item.get("pricePaise"), product_title(item), item.get("url") or "",
                           squash(self.user_query or ""))
         self.log = []  # Every event this run emits, replayed when the same search is opened again soon.
@@ -1710,6 +1740,7 @@ class LiveRun:
                 provider = OpenAIPriceProvider if os.getenv("CARTFOLIO_AI_PROVIDER", "gemini") == "openai" else Gemini
                 gemini = provider(client)
                 gemini.market, gemini.currency = self.market, self.currency
+                gemini.country, gemini.time_zone = self.country, self.time_zone
                 queries = await self.plan_queries(gemini)
                 batcher = asyncio.create_task(self.batch_reader(gemini))
                 if self.origin and self.mode == "exact":
@@ -1835,7 +1866,7 @@ class LiveRun:
 
     async def name_alternatives(self, gemini, title):
         """The products to compare with. Without them, Similar still searches by kind of product."""
-        key = (self.currency, title, os.getenv("CARTFOLIO_AI_PROVIDER"), "alternatives")
+        key = (self.currency, self.country, title, os.getenv("CARTFOLIO_AI_PROVIDER"), "alternatives")
         raw = PLANS.get(key)
         if raw is None:
             try:
@@ -2198,7 +2229,7 @@ class LiveRun:
         labels = {}
         links = listing_links(page, url, words, self.mode == "used", self.target, any_word=generic,
                               budget=self.item.get("pricePaise") if generic else None,
-                              own=self.own if generic else (), picks=self.options, labels=labels)
+                              own=self.own if generic else (), picks=self.options, labels=labels, currency=self.currency)
         if not links and not product_page:
             links = listing_links(page, url, product_words(self.target)[:2], False, self.target)
         links = [link for link in links if link not in self.seen]
@@ -2363,7 +2394,7 @@ class LiveRun:
                 from scrapling.fetchers import AsyncStealthySession
 
                 session = AsyncStealthySession(headless=True, max_pages=4, disable_resources=True, block_ads=True,
-                                               locale=REGIONS[self.currency][0], timezone_id=REGIONS[self.currency][1], timeout=20_000, retries=1,
+                                               locale=self.locale, timezone_id=self.time_zone, timeout=20_000, retries=1,
                                                solve_cloudflare=False)
                 await session.__aenter__()
                 self.browser = session
@@ -2430,7 +2461,8 @@ class LiveRun:
             if index not in rows:
                 self.missed += 1
             offer, reason = verified_offer(rows.get(index), evidence, url, via, cart_host, self.mode, self.named,
-                                           self.product_type or self.generic, self.target, self.currency, self.product, self.merchants, self.options)
+                                           self.product_type or self.generic, self.target, self.currency, self.product, self.merchants,
+                                           self.options, time_zone=self.time_zone)
             host = host_of(url)
             # In Similar, each colour of one listing at one price is the same option to the shopper.
             listing = offer and (offer["host"], squash(offer["title"])[:160], offer["pricePaise"], offer["stock"], offer["match"],
@@ -2453,7 +2485,7 @@ class LiveRun:
                     if option:
                         self.covered.add(option["name"])
                 price = (f"₹{offer['pricePaise'] / 100:,.0f}" if self.currency == "INR"
-                         else f"{self.currency} {offer['pricePaise'] / 100:,.2f}")
+                         else f"{self.currency} {offer['pricePaise'] / minor_factor(self.currency):,.{minor_digits(self.currency)}f}")
                 if self.mode == "used":
                     detail = " · ".join(filter(None, (offer["condition"].title(), offer["location"])))
                 elif self.mode == "similar":

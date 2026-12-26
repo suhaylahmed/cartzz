@@ -1,9 +1,13 @@
-import { cartContents, isAmazonStore, isAthleticStore, isMarketplaceStore, isWebStore, type CartStore, type Reading } from "../lib/cart";
+import { setDeliveryContext } from "../lib/delivery";
+import { cartContents, usesAmazonCart, isAthleticStore, isMarketplaceStore, isWebStore, type CartStore, type Reading, storeTimeZone } from "../lib/cart";
 import { demoAdapter, retailerAdapter } from "./adapters";
 import { cartReaderStore, demo, origin, storeFor } from "./config";
+import { cardEstimate, pageEstimate, type Estimate } from "./estimates";
 
 declare const __CARTFOLIO_VERSION__: string;
 const context = globalThis as typeof globalThis & { cartfolioContent?: { version: string; store: CartStore; dispose: () => void } };
+/** How long a side cart must stay the same before it counts as changed. */
+const sideCartSettle = 700;
 const initialStore = storeFor(location.href);
 if (initialStore && isWebStore(initialStore)) {
   const attach = () => {
@@ -18,7 +22,10 @@ if (initialStore && isWebStore(initialStore)) {
 function install(store: CartStore) {
   if (context.cartfolioContent?.version === __CARTFOLIO_VERSION__ && context.cartfolioContent.store === store) return;
   context.cartfolioContent?.dispose();
-  const amazon = isAmazonStore(store);
+  const amazon = usesAmazonCart(store);
+  // Dates are read in the page's own language, on the store's calendar day.
+  const timeZone = storeTimeZone(store);
+  setDeliveryContext(() => ({ timeZone, languages: [document.documentElement.lang || location.hostname.match(/^([a-z]{2})\./)?.[1] || "en"] }));
   const adapter = demo && !isWebStore(store) ? demoAdapter(store, origin) : retailerAdapter(store);
   const listeners = new AbortController();
   const { signal } = listeners;
@@ -55,9 +62,26 @@ function install(store: CartStore) {
   }
   /** Asks the worker to read the cart. `confirmed` means the retailer acknowledged the add. */
   const refreshCart = (request: { key?: string | null; minimumUnits?: number; previousUnits?: number | null;
-    confirmed?: boolean; preview?: object }) =>
+    confirmed?: boolean; edited?: true; preview?: object }) =>
     send({ type: "cart-refresh", key: null, ...(adapter.selfReads?.() ? { noReader: true } : {}),
       ...(adapter.cartLink ? { cartLink: adapter.cartLink() } : {}), ...request });
+  let sideCart: string | undefined;
+  let sideCartNext: { contents: string; since: number } | undefined;
+  let sideCartTimer: ReturnType<typeof setTimeout> | undefined;
+  /** A side cart that settles on different contents means the cart was edited there, so the full cart is read again. */
+  const checkSideCart = () => {
+    const contents = adapter.sideCart?.() ?? null;
+    if (contents === null) { sideCartNext = undefined; return; }
+    if (contents === sideCart) { sideCartNext = undefined; return; }
+    if (sideCartNext?.contents !== contents) sideCartNext = { contents, since: Date.now() };
+    const settled = Date.now() - sideCartNext.since;
+    clearTimeout(sideCartTimer);
+    if (settled < sideCartSettle) { sideCartTimer = setTimeout(schedule, sideCartSettle - settled + 20); return; }
+    const first = sideCart === undefined;
+    sideCart = contents;
+    sideCartNext = undefined;
+    if (!first) void refreshCart({ edited: true }).catch(() => {});
+  };
   /** A cart badge that grew after an add control was used confirms the add. */
   const checkBadge = () => {
     if (!cartCheck || !enabled) return;
@@ -94,6 +118,7 @@ function install(store: CartStore) {
         lastObservedCart = undefined;
       }
       checkBadge();
+      if (!document.hidden || intended) checkSideCart();
       // Amazon can confirm an add on a new page, so its confirmation needs no click in this document.
       // The worker accepts it only for a tab that just used an add control.
       const confirmation = (intended || amazon) && adapter.cartConfirmed?.();
@@ -141,7 +166,30 @@ function install(store: CartStore) {
           && cartReaderStore(location.href) === store) schedule();
     }
   };
+  let estimateTimer: ReturnType<typeof setTimeout> | undefined;
+  let estimateAt = 0;
+  let lastEstimate = "";
+  /** Saves the delivery date shown for a product, since most carts leave it out. Kept in the extension until it's in a cart. */
+  const noteEstimate = async (estimate: Estimate | null) => {
+    if (!estimate) return;
+    const next = JSON.stringify(estimate);
+    if (next === lastEstimate) return;
+    lastEstimate = next;
+    const result = await send({ type: "product-estimate", ...estimate });
+    if (!result?.ok && lastEstimate === next) lastEstimate = "";
+  };
+  const readEstimate = () => {
+    estimateAt = Date.now();
+    if (demo || !enabled || document.hidden || !attached() || !adapter.currentPath() || cartReaderStore(location.href)) return;
+    try { void noteEstimate(pageEstimate(store)); } catch { /* A page can replace its content while it is being read. */ }
+  };
+  const scheduleEstimate = () => {
+    if (demo || estimateTimer || !enabled || document.hidden) return;
+    // Product pages change often, so they are searched at most every second and a half.
+    estimateTimer = setTimeout(() => { estimateTimer = undefined; readEstimate(); }, Math.max(300, estimateAt + 1500 - Date.now()));
+  };
   const schedule = () => {
+    scheduleEstimate();
     if (!enabled || timer) return;
     timer = setTimeout(() => { timer = undefined; void scan(); }, amazon ? 180 : 380);
   };
@@ -168,6 +216,7 @@ function install(store: CartStore) {
   });
   document.addEventListener("click", event => {
     if (!enabled || !event.isTrusted || !(event.target instanceof Element) || !attached() || !adapter.currentPath()) return;
+    if (adapter.inSideCart?.(event.target)) watchForCartUpdate();
     const click = adapter.watchClick?.(event.target) || (onCart() &&
       !!event.target.closest("button, [role=button], input, select, [role=spinbutton]"));
     const watchOnlyAdds = store === "nykaa" || store === "culture-circle" || isAthleticStore(store) || isMarketplaceStore(store) || isWebStore(store);
@@ -189,6 +238,13 @@ function install(store: CartStore) {
     }
     if (!click) return;
     readingStartedAt = now;
+    // Read the date before the add moves the shopper to another page.
+    if (!demo) {
+      try {
+        const card = cardEstimate(event.target, store);
+        if (card) void noteEstimate(card); else if (!onCart()) readEstimate();
+      } catch { /* The page is changing. The cart is still read. */ }
+    }
     if (!demo && typeof click === "object") {
       void refreshCart({ key: click.cartKey, previousUnits: amazon || watchOnlyAdds ? before : undefined, preview: click.preview });
     }
@@ -232,6 +288,8 @@ function install(store: CartStore) {
     listeners.abort();
     observer.disconnect();
     clearTimeout(timer);
+    clearTimeout(estimateTimer);
+    clearTimeout(sideCartTimer);
     clearFollowUps();
     try { chrome.runtime.onMessage.removeListener(onMessage); } catch {}
     if (context.cartfolioContent?.dispose === dispose) delete context.cartfolioContent;

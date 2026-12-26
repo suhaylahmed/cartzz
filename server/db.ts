@@ -48,6 +48,7 @@ async function openDatabase(): Promise<Database> {
     if (!registry.installed) await db.exec(await readFile("supabase/migrations/007_web_stores.sql", "utf8"));
     await db.exec(await readFile("supabase/migrations/008_amazon_canada.sql", "utf8"));
     await db.exec(await readFile("supabase/migrations/009_regional_web_storefronts.sql", "utf8"));
+    await db.exec(await readFile("supabase/migrations/010_all_cart_history.sql", "utf8"));
     if (!fixtureMode()) await db.exec(await readFile("supabase/local_amazon_pilot.sql", "utf8"));
     return db as Database;
   }

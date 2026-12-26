@@ -7,7 +7,7 @@ import { athleticStoreIds, cartUrl, type Cart, flipkartProductSearch, groupCarts
 import { AnimatedMoney, AnimatedNumber } from "@/components/ui/number-flow";
 import { deliveryLabel } from "@/lib/delivery";
 import { cartTotals } from "@/lib/money";
-import { comparisonStore, type ComparisonInput } from "@/lib/comparison";
+import type { ComparisonInput } from "@/lib/comparison";
 import type { SavedList } from "@/lib/saved";
 import { DealsButton } from "./deals-button";
 import { PriceComparison } from "./price-comparison";
@@ -18,8 +18,8 @@ export { ProductThumbnail } from "./product-thumbnail";
 export const timestamp = new Intl.DateTimeFormat("en-IN", {
   dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata"
 });
-const indiaDay = new Intl.DateTimeFormat("en-CA", {
-  year: "numeric", month: "2-digit", day: "2-digit", timeZone: "Asia/Kolkata"
+const localDay = new Intl.DateTimeFormat("en-CA", {
+  year: "numeric", month: "2-digit", day: "2-digit"
 });
 
 type Product = { store: CartStore; item: Item };
@@ -85,7 +85,7 @@ function ProductTitle({ item, store }: Product) {
     title={destination.search ? "Search Flipkart for " + item.name : item.name}>{item.name}</a> : item.name}</h3>;
 }
 
-function ProductCard({ item, store, today, onDetails, onCompare }: Product & { today: string; onDetails: () => void; onCompare?: () => void }) {
+function ProductCard({ item, store, today, onDetails, onCompare }: Product & { today: string; onDetails: () => void; onCompare: () => void }) {
   const currentEstimate = item.delivery && item.delivery.to >= today;
   const tomorrow = new Date(Date.parse(today + "T00:00:00Z") + 86400000).toISOString().slice(0, 10);
   const singleDay = item.delivery && item.delivery.from === item.delivery.to ? item.delivery.from : null;
@@ -124,13 +124,17 @@ function ProductActions({ item, store, onCompare }: Product & { onCompare?: () =
   </div>;
 }
 
-function WishlistCard({ item, store, onCompare }: Product & { onCompare?: () => void }) {
+/** Myntra has a wishlist. Other stores keep a saved-for-later list on the cart page, shown in its own section. */
+const hasWishlist = (store: CartStore) => store === "myntra";
+
+function WishlistCard({ item, store, onCompare }: Product & { onCompare: () => void }) {
   return <li className="product-card wishlist-card">
     <div className="wishlist-photo"><ProductThumbnail item={item} /></div>
     <div className="product-copy">
-      <span className="wishlist-status"><Heart size={12} aria-hidden="true" /> Wishlisted</span>
+      {hasWishlist(store) && <span className="wishlist-status"><Heart size={12} aria-hidden="true" /> Wishlisted</span>}
       <ProductTitle item={item} store={store} />
-      <p className="product-meta"><strong>{unitPrice(item)}</strong></p>
+      <p className="product-meta"><strong>{unitPrice(item)}</strong>
+        {!hasWishlist(store) && <span className="qty">Qty <AnimatedNumber value={item.quantity} /></span>}</p>
     </div>
     <ProductActions item={item} store={store} onCompare={onCompare} />
   </li>;
@@ -150,7 +154,7 @@ function AddingCard({ item, store }: { item: Item; store: CartStore }) {
   </li>;
 }
 
-function ProductDetails({ product, syncedAt, onClose, onCompare }: { product: Product; syncedAt: string | null; onClose: () => void; onCompare?: () => void }) {
+function ProductDetails({ product, syncedAt, onClose, onCompare }: { product: Product; syncedAt: string | null; onClose: () => void; onCompare: () => void }) {
   const panel = useRef<HTMLDialogElement>(null);
   const { item, store } = product;
   const destination = productDestination(item, store);
@@ -170,7 +174,7 @@ function ProductDetails({ product, syncedAt, onClose, onCompare }: { product: Pr
       <div><dt>Expected delivery</dt><dd className={item.delivery ? "has-delivery" : undefined}>{deliveryLabel(item.delivery)}</dd></div>
       {syncedAt && <div><dt>Cart last seen</dt><dd>{timestamp.format(new Date(syncedAt))} IST</dd></div>}
     </dl>
-    {onCompare && <DealsButton className="compare-detail-action" onClick={onCompare} productName={item.name} />}
+    <DealsButton className="compare-detail-action" onClick={onCompare} productName={item.name} />
     {destination ? <a href={destination.href} target="_blank" rel="noreferrer" className="button primary">
       {destination.search ? "Search Flipkart" : "View on " + retailerName(store)} <ArrowUpRight size={17} />
     </a> : <RetailerLink store={store} />}
@@ -205,16 +209,24 @@ function StoreSection({ brand, items, wishlisted, pending, updating, layout, bus
     <button className="button ghost" onClick={onHistory}><History size={17} /> Store history</button>
     {available && <RetailerLink store={latest.store} />}
   </div>;
+  const wishlist = hasWishlist(store);
+  const savedId = "saved-" + store;
+  const savedCards = wishlisted.map(product => <WishlistCard key={"wishlist:" + product.store + ":" + product.item.key} {...product}
+    onCompare={() => onCompare(product, true)} />);
   const contents = (!collapsed || hasOpened) && <>
     {onToggle && <div className="cart-panel-toolbar"><p>{lastSeen}</p>{actions}</div>}
-    {items.length || pending.length || wishlisted.length ? <ul className={"products " + layout}
-      aria-label={name + (wishlisted.length ? " cart and wishlist items" : " cart items")}>
+    {items.length || pending.length || (wishlist && wishlisted.length) ? <ul className={"products " + layout}
+      aria-label={name + (wishlist && wishlisted.length ? " cart and wishlist items" : " cart items")}>
       {pending.map(product => <AddingCard key={"adding:" + product.store + ":" + product.item.key} {...product} />)}
       {items.map(product => <ProductCard key={product.store + ":" + product.item.key} {...product} today={today} onDetails={() => onDetails(product)}
-        onCompare={comparisonStore.safeParse(product.store).success ? () => onCompare(product) : undefined} />)}
-      {wishlisted.map(product => <WishlistCard key={"wishlist:" + product.store + ":" + product.item.key} {...product}
-        onCompare={comparisonStore.safeParse(product.store).success ? () => onCompare(product, true) : undefined} />)}
+        onCompare={() => onCompare(product)} />)}
+      {wishlist && savedCards}
     </ul> : null}
+    {!wishlist && !carts.some(cart => cart.items.length) && !pending.length && <p className="cart-empty-note">Your {name} cart is empty.</p>}
+    {!wishlist && wishlisted.length > 0 && <section className="saved-later" aria-labelledby={savedId}>
+      <h3 id={savedId}>Saved for later <span><AnimatedNumber value={wishlisted.length} /></span></h3>
+      <ul className={"products " + layout} aria-labelledby={savedId}>{savedCards}</ul>
+    </section>}
     {enabled && <footer className="store-footer">
       <span>{attention ? "Showing the last observed items. Open the retailer’s cart to refresh."
         : items.length > 0 ? "Prices and delivery reflect your last sync." : null}</span>
@@ -231,10 +243,10 @@ function StoreSection({ brand, items, wishlisted, pending, updating, layout, bus
         <span className="cart-disclosure-identity"><span id={titleId}>{name}</span>{state}</span>
         <span className="cart-disclosure-summary" id={summaryId}>
           <span className="cart-disclosure-metric"><small>In cart</small><strong><AnimatedNumber value={units} /> {units === 1 ? "item" : "items"}</strong>
-            {wishlisted.length > 0 && <span className="cart-wishlist-count"><AnimatedNumber value={wishlisted.length} /> wishlisted</span>}
+            {wishlisted.length > 0 && <span className="cart-wishlist-count"><AnimatedNumber value={wishlisted.length} /> {wishlist ? "wishlisted" : "saved for later"}</span>}
           </span>
           <span className="cart-disclosure-metric"><small>Est. subtotal</small>
-            <strong>{!unpricedUnits ? subtotal.map(({ amount, currency }, index) => <span key={currency}>
+            <strong>{!units ? "—" : !unpricedUnits ? subtotal.map(({ amount, currency }, index) => <span key={currency}>
               {index > 0 && " · "}<AnimatedMoney
                 minor={amount} currency={currency} minimumFractionDigits={currency === "INR" ? 2 : 0} />
             </span>) : "Unavailable"}</strong>
@@ -276,11 +288,9 @@ export function CartWorkspace({ carts, adding = [], filter, paired, busy, savedL
   const compareTrigger = useRef<HTMLElement | null>(null);
 
   function compare(item: Item, store: CartStore, wishlisted = false) {
-    const eligible = comparisonStore.safeParse(store);
-    if (!eligible.success) return;
     compareTrigger.current = details ? detailTrigger.current : document.activeElement as HTMLElement | null;
     setDetails(null);
-    setComparison({ item, request: { itemKey: item.key, store: eligible.data }, wishlisted });
+    setComparison({ item, request: { itemKey: item.key, store }, wishlisted });
   }
   const groups = groupCarts(carts);
   const brands = groups.filter(brand => (brand.lines > 0 || brand.carts.some(cart => cart.wishlisted.length > 0)) && (filter === "all" || brand.store === filter))
@@ -289,7 +299,7 @@ export function CartWorkspace({ carts, adding = [], filter, paired, busy, savedL
   const totalUnits = scoped.reduce((sum, cart) => sum + cart.items.reduce((qty, item) => qty + item.quantity, 0), 0);
   const hasProducts = scoped.some(cart => cart.items.length > 0 || cart.wishlisted.length > 0);
   const tracking = groups.filter(brand => brand.carts.some(cart => cart.available && cart.enabled)).length;
-  const today = indiaDay.format(new Date());
+  const today = localDay.format(new Date());
   const needle = hasProducts ? query.trim().toLocaleLowerCase("en-IN") : "";
   const accordion = filter === "all" && !needle;
   const storesWithResults = brands.map(brand => {
@@ -448,8 +458,7 @@ export function CartWorkspace({ carts, adding = [], filter, paired, busy, savedL
           : !paired && <button className="button primary" onClick={onConnect}>See pairing steps <ArrowRight size={17} /></button>}
       </section>}
     {details && <ProductDetails product={{ ...details, item: detailItem ?? details.item }} syncedAt={detailCart?.syncedAt ?? null}
-      onClose={closeDetails} onCompare={comparisonStore.safeParse(details.store).success
-        ? () => compare(detailItem ?? details.item, details.store) : undefined} />}
+      onClose={closeDetails} onCompare={() => compare(detailItem ?? details.item, details.store)} />}
     {comparison && <PriceComparison {...comparison} lists={savedLists} onSaved={onSaved} onClose={() => {
       setComparison(null);
       requestAnimationFrame(() => compareTrigger.current?.focus());

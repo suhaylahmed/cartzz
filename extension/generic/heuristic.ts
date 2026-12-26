@@ -1,5 +1,5 @@
 import type { Item, PriceCurrency, Reading } from "../../lib/cart";
-import { absoluteUrl, amounts, hash, imageSource, rendered, textOf, tidy, visible } from "./dom";
+import { absoluteUrl, amounts, hash, imageSource, isAddLabel, rendered, textOf, tidy, visible } from "./dom";
 import { deliveryIn, quantityIn, testIds, unitPriceFrom } from "./recipe";
 
 /**
@@ -21,7 +21,11 @@ const cartDrawer = "cart-drawer, [data-testid*=cart-drawer i], [data-testid*=bag
   "[id*=cart-drawer i], [role=dialog][aria-label*=cart i], [role=dialog][aria-label*=basket i], [role=dialog][aria-label*=panier i]";
 
 export function visibleCartDrawer() {
-  return [...document.querySelectorAll(cartDrawer)].find(visible);
+  const named = [...document.querySelectorAll(cartDrawer)].find(visible);
+  if (named) return named;
+  // Zepto's dialog has an empty aria-labelledby heading and puts "Cart" in its own header.
+  return [...document.querySelectorAll('[role=dialog][data-vaul-drawer][data-state=open]')]
+    .find(drawer => visible(drawer) && /^cart$/i.test(textOf(drawer.querySelector("header")) ?? ""));
 }
 
 export type HeuristicResult = { reading: Reading | null; rows: Element[]; region: Element | null; confident: boolean };
@@ -97,8 +101,16 @@ function signature(node: Element) {
   return node.tagName + "." + classes.join(".");
 }
 
+/** Links that lead to another page. A link to "#" or one acting as a button is a control inside the row. */
+function productLinks(row: Element) {
+  return [...row.querySelectorAll("a[href]:not([role=button])")].filter(link => !/^\s*(?:#|javascript:)/i.test(link.getAttribute("href") ?? ""));
+}
+
+const backgroundPhoto = "[style*=background-image]";
+const photos = "img, picture, [role=img], " + backgroundPhoto;
+
 function productName(row: Element) {
-  const links = [...row.querySelectorAll("a[href]")].filter(visible)
+  const links = productLinks(row).filter(visible)
     .map(link => textOf(link)).filter((value): value is string => !!value && value.length >= 3 && value.length <= 220 && !actionText.test(value) && !amounts(value, "INR").length);
   links.sort((a, b) => b.length - a.length);
   if (links[0]) return links[0];
@@ -140,6 +152,12 @@ function rowKey(row: Element, url: string | null, name: string, variant: string 
   return "h:" + hash(path + "|" + (variant ?? ""));
 }
 
+/** Whether a block shows a price. Long blocks are checked piece by piece, since `amounts` skips long text. */
+function holdsPrice(node: Element, fallback: PriceCurrency) {
+  return amounts(textOf(node), fallback).length > 0 || [...node.querySelectorAll("*")].some(part =>
+    part.childElementCount <= 4 && !part.closest("script, style") && amounts(part.textContent, fallback).length > 0);
+}
+
 /** Finds the smallest block around a photo that holds a price, a name and ideally a quantity. */
 function lineAround(image: Element, fallback: PriceCurrency): { row: Element; hasQuantity: boolean } | null {
   let loose: Element | null = null;
@@ -147,16 +165,34 @@ function lineAround(image: Element, fallback: PriceCurrency): { row: Element; ha
   for (let depth = 0; node && depth < 8 && node !== document.body; depth++, node = node.parentElement) {
     const text = textOf(node) ?? "";
     if (text.length > 1500 || node.querySelectorAll("img").length > 4) break;
-    if (!amounts(text, fallback).length || !productName(node)) continue;
+    // A line can have no quantity control (a one-of-a-kind item). Never climb into its neighbours to find one.
+    const inner = loose;
+    if (inner && [...node.children].some(child => !child.contains(inner) && child.querySelector(photos) && holdsPrice(child, fallback))) break;
+    if (!holdsPrice(node, fallback) || !productName(node)) continue;
     if (quantityIn(node)) return { row: node, hasQuantity: true };
     loose ??= node;
   }
   return loose ? { row: loose, hasQuantity: false } : null;
 }
 
+/**
+ * Whether a line without a quantity is really a suggestion: its tile offers to add the product to the cart. The
+ * button can sit just outside the block that holds the photo and price, so the tile around it is checked too.
+ */
+function suggestsAdding(block: Element, others: Element[], scope: Element) {
+  let tile: Element | null = block;
+  for (let depth = 0; tile && depth < 3 && tile !== scope; depth++, tile = tile.parentElement) {
+    const around = tile;
+    if (others.some(other => other !== block && around.contains(other))) return false;
+    if ([...around.querySelectorAll("button, a, [role=button], input[type=submit]")].some(control =>
+      visible(control) && [textOf(control), control.getAttribute("aria-label")].some(label => !!label && isAddLabel(label)))) return true;
+  }
+  return false;
+}
+
 export function heuristicCart(fallback: PriceCurrency, { scope, explicit }: NonNullable<ReturnType<typeof cartPageEvidence>>): HeuristicResult {
   if (explicit.length) return readLines(explicit, fallback, true);
-  const images = [...scope.querySelectorAll("img, picture, [role=img]")].filter(image => {
+  const images = [...scope.querySelectorAll(photos)].filter(image => {
     if (!rendered(image) || underSkippedSection(image)) return false;
     const box = image.getBoundingClientRect();
     return box.width >= 32 && box.height >= 32;
@@ -167,7 +203,9 @@ export function heuristicCart(fallback: PriceCurrency, { scope, explicit }: NonN
     if (found) lines.set(found.row, (lines.get(found.row) ?? false) || found.hasQuantity);
   }
   // Keep the innermost blocks only.
-  const blocks = [...lines.keys()].filter(block => ![...lines.keys()].some(other => other !== block && block.contains(other)));
+  const innermost = [...lines.keys()].filter(block => ![...lines.keys()].some(other => other !== block && block.contains(other)));
+  // Suggestions can render before the cart does, so they are dropped even when nothing else is on the page yet.
+  const blocks = innermost.filter(block => lines.get(block) || !suggestsAdding(block, innermost, scope));
   const groups = new Map<string, Element[]>();
   for (const block of blocks) {
     const key = signature(block) + "|" + (block.parentElement ? signature(block.parentElement) : "");
@@ -186,8 +224,8 @@ export function heuristicCart(fallback: PriceCurrency, { scope, explicit }: NonN
   // Lines with no quantity anywhere may be offer cards (credit cards, payment plans) rather than cart lines. They
   // count only when every one has a product photo (not an icon) and a link; otherwise a recipe is learned instead.
   const productLike = (row: Element) => {
-    const photo = imageSource(row.querySelector("img, picture img"));
-    return !!photo && !/\.svg(?:$|\?)/i.test(photo) && !!row.querySelector("a[href]");
+    const photo = imageSource(row.querySelector("img, picture img") ?? row.querySelector(backgroundPhoto));
+    return !!photo && !/\.svg(?:$|\?)/i.test(photo) && productLinks(row).length > 0;
   };
   if (!rows.some(row => lines.get(row)) && !rows.every(productLike)) return { reading: null, rows, region: commonAncestor(rows), confident: false };
   return readLines(rows, fallback, confident);
@@ -201,13 +239,14 @@ function readLines(rows: Element[], fallback: PriceCurrency, confident: boolean)
     const qty = quantityIn(row) ?? 1;
     const money = unitPriceFrom(row, qty, fallback);
     if (!name) continue;
-    const link = [...row.querySelectorAll("a[href]")].find(anchor => textOf(anchor) === name) ?? row.querySelector("a[href]");
+    const links = productLinks(row);
+    const link = links.find(anchor => textOf(anchor) === name) ?? links[0];
     const url = absoluteUrl(link?.getAttribute("href"));
     const variant = variantOf(row);
     let key = rowKey(row, url, name, variant);
     while (keys.has(key)) key += "~";
     keys.add(key);
-    const image = row.querySelector("img, picture img, [role=img]");
+    const image = row.querySelector("img, picture img, [role=img]") ?? row.querySelector(backgroundPhoto);
     items.push({ key, name: name.slice(0, 220), variant, quantity: qty, pricePaise: money?.minor ?? null, priceCurrency: money?.currency ?? fallback,
       url, imageUrl: imageSource(image), delivery: deliveryIn(row) });
   }

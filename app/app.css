@@ -125,6 +125,8 @@
   .app-shell .main-content { order: 2; }
   .app-shell[data-cart-theme] .main-content { background: var(--cart-background) no-repeat; }
   .app-shell .sidebar .retailer-nav { margin-top: 0; padding-top: 0; }
+  .app-shell[data-view="history"] .sidebar { padding: 0; border: 0; }
+  .app-shell[data-view="history"] .sidebar .retailer-nav { display: none; }
   .app-header-brand { display: block; }
   .app-crumb, .sidebar-brand, .sidebar-label, .sidebar-foot { display: none; }
   .app-shell .workspace-nav .nav-entry[aria-current] { background: none; border-color: transparent; box-shadow: none; color: var(--blue); }

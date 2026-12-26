@@ -1,13 +1,13 @@
 import { isIP } from "node:net";
 import { z } from "zod";
-import { cartStore, observationSchema } from "@/lib/cart";
-import { comparisonInput } from "@/lib/comparison";
+import { cartStore, historyScope, observationSchema } from "@/lib/cart";
+import { comparisonInput, comparisonMode } from "@/lib/comparison";
 import { deleteListInput, removeSavedInput, saveInput } from "@/lib/saved";
 import { adminEmail, currentUser, finishGoogleSignIn, googleConfigured, returnPath, signInAdmin, signInDemo, signOut,
   startGoogleSignIn, supabaseAuth } from "@/server/auth";
 import { adminAuthEnabled, appOrigin, database, demoMode, localDataMode } from "@/server/db";
 import * as repo from "@/server/repository";
-import { compareCartItem, openSavedProduct } from "@/server/comparison";
+import { compareCartItem, compareTryProduct, openSavedProduct } from "@/server/comparison";
 import { learnInput, learnRecipe, recipeFor, recordRecipeResult, resultInput } from "@/server/recipes";
 import { regionalRetailers, webStoreId } from "@/lib/web-stores";
 
@@ -27,6 +27,8 @@ const adminLogin = z.strictObject({
   next: z.string().max(55).optional()
 });
 const cursor = z.string().regex(/^\d{1,18}$/).optional();
+const tryComparisonInput = z.strictObject({ product: z.string().regex(/^[a-z0-9-]{1,48}$/),
+  mode: comparisonMode, fresh: z.boolean().optional() });
 
 function json(value: unknown, status = 200, retryAfter?: number) {
   return Response.json(value, { status, headers: {
@@ -64,6 +66,13 @@ function deviceToken(request: Request) {
 
 function requireDashboardOrigin(request: Request) {
   if (request.headers.get("origin") !== appOrigin()) throw new repo.HttpError(403, "Invalid request origin.");
+}
+
+function requestSource(request: Request) {
+  const header = process.env.RAILWAY_ENVIRONMENT_ID ? "x-real-ip"
+    : process.env.VERCEL ? "x-vercel-forwarded-for" : null;
+  const address = header && request.headers.get(header)?.trim();
+  return address && isIP(address) ? address : "local";
 }
 
 function requireExtensionOrigin(request: Request) {
@@ -133,6 +142,12 @@ async function handle(request: Request, context: Context) {
     }
     if (request.method === "POST") {
       requireDashboardOrigin(request);
+      if (path === "try/compare") {
+        const { product, mode, fresh } = await body(request, tryComparisonInput);
+        const result = await compareTryProduct(requestSource(request), product, mode, fresh ?? false, request.signal);
+        if (result instanceof Response) return result;
+        throw new repo.HttpError(503, "The price comparison stream is unavailable.");
+      }
       if (path === "auth/sign-in") {
         const { next } = await body(request, redirect);
         if (demoMode()) {
@@ -164,7 +179,7 @@ async function handle(request: Request, context: Context) {
         return new Response(null, { status: 303, headers: { Location: productUrl, "Cache-Control": "no-store" } });
       }
       if (path === "history") {
-        const store = cartStore.parse(url.searchParams.get("store"));
+        const store = historyScope.parse(url.searchParams.get("store") ?? "all");
         return json(await repo.history(user.id, store, cursor.parse(url.searchParams.get("before") ?? undefined)));
       }
     }

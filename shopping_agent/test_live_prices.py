@@ -154,6 +154,19 @@ class ProductPageTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(verified_offer(row(price_inr=99.99, price_text="US $99.99"), wrong,
                                         canadian_url, "http", "", currency="CAD")[0])
 
+    def test_market_prices_use_the_currency_minor_units(self):
+        for currency, display, amount, expected in [
+            ("JPY", "12,990 円", 12_990, 12_990),
+            ("KWD", "KWD 12.345", 12.345, 12_345),
+        ]:
+            with self.subTest(currency=currency):
+                url = "https://shop.example/product/acme-phone-x/"
+                evidence = page_evidence(page(f"<p>{display}</p>"), url, ITEM | {"currency": currency})
+                result, reason = verified_offer(row(price_inr=amount, price_text=display), evidence, url, "http", "",
+                                                currency=currency)
+                self.assertIsNotNone(result, reason)
+                self.assertEqual((result["priceCurrency"], result["pricePaise"]), (currency, expected))
+
     def test_opaque_product_links_work_across_categories(self):
         for title, url in [
             ("Trail Runner 500 Women's UK 6", "https://shop.example/store/product/R102"),

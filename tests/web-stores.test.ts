@@ -5,9 +5,10 @@ import { test } from "node:test";
 import { amazonStoreIds, cartStore, observationSchema, productImageUrl, productUrl, retailerName, storeCurrency, storeIds, storeLogo, storeLogoForUrl, type Observation, type CartStore } from "../lib/cart";
 import { cartTotals, formatMoney } from "../lib/money";
 import { allWebStorefronts, catalogStoreId, cleanStoreName, isWebStore, maxWebStores, minorDigits, recipeSchema, registrableDomain, webCartUrl, webImageUrl, webProductUrl, webStoreFor } from "../lib/web-stores";
-import { amounts, parseMoney, parseNumber } from "../extension/generic/dom";
+import { amounts, isAddLabel, parseMoney, parseNumber } from "../extension/generic/dom";
 import { mapPlatformCart } from "../extension/generic/platforms";
 import { mapJsonRecipe } from "../extension/generic/recipe";
+import { bundledRecipe } from "../extension/recipes";
 import { applyObservation, approvePairing, dashboard, digest, history, setConsent, startPairing } from "../server/repository";
 
 process.env.CARTFOLIO_DEMO = "1";
@@ -66,6 +67,45 @@ test("routes localized storefronts independently and retains the existing cart i
     "https://www.amazon.co.jp/dp/B00P43PCI8");
 });
 
+test("connects every catalog and dedicated cart to the extension reader", async () => {
+  Object.assign(globalThis, { __APP_ORIGIN__: "https://cartzz.example", __DEMO__: false });
+  const { cartReaderStore, frameCartPatterns, patterns, storeFor } = await import("../extension/config");
+  const { cartUrl } = await import("../lib/cart");
+  for (const store of [...storeIds, ...allWebStorefronts.map(catalogStoreId)]) {
+    const url = cartUrl(store)!;
+    const parsed = new URL(url);
+    assert.equal(storeFor(url), store, url);
+    assert.equal(cartReaderStore(url), store, url);
+    assert(patterns(store).some(pattern => url.startsWith(pattern.slice(0, -1))), url);
+    if (isWebStore(store)) {
+      const path = parsed.origin + parsed.pathname;
+      assert(frameCartPatterns(store).some(match => match.endsWith("*") ? path.startsWith(match.slice(0, -1)) : path === match), url);
+    }
+  }
+  assert.equal(cartReaderStore("https://www.walmart.co.cr/checkout/#/payment"), undefined);
+  assert.equal(cartReaderStore("https://www.amazon.fr/cart/smart-wagon"), undefined);
+  assert.equal(cartReaderStore("https://blinkit.com/"), undefined);
+  assert.equal(storeFor("https://www.swiggy.com/restaurants/example"), undefined);
+});
+
+test("bundles one cart recipe for every country of a store", () => {
+  for (const store of ["web:ikea.com", "web:ikea.com~ca", "web:ikea.com~us", "web:aliexpress.com", "web:aliexpress.us", "web:etsy.com"] as const) {
+    assert.ok(recipeSchema.safeParse(bundledRecipe(store)).success, store);
+  }
+  assert.equal(bundledRecipe("web:ikea.com~ca"), bundledRecipe("web:ikea.com"));
+  assert.equal(bundledRecipe("web:nike.com"), null);
+  assert.equal(webStoreFor("https://es.aliexpress.com/item/1005006678175164.html"), "web:aliexpress.com");
+  assert.equal(webStoreFor("https://cart.ebay.co.uk/"), "web:ebay.co.uk");
+  const photo = "https://ae-pic-a1.aliexpress-media.com/kf/S7dd8.png_220x220.png_.avif";
+  assert.equal(webImageUrl(photo, "aliexpress.com"), photo);
+});
+
+test("recognises add-to-cart labels that name a quantity or product", () => {
+  for (const label of ["Add to cart", "Add to your basket", "Add 2 items to cart", 'Add "TOBISFISK Mug" to cart', "Add item",
+    "Ajouter au panier", "Ajouter 2 articles au panier"]) assert.ok(isAddLabel(label), label);
+  for (const label of ["Add to wishlist", 'Add "TOBISFISK Mug" to favourites', "Add a gift card", "Go to cart"]) assert.ok(!isAddLabel(label), label);
+});
+
 test("separates totals when a retailer quotes prices in more than one currency", () => {
   const item = { key: "test", name: "Test item", quantity: 2, variant: null, url: null, delivery: null };
   assert.deepEqual(cartTotals([{ store: "amazon-ca", items: [
@@ -80,6 +120,8 @@ test("keeps web product and image links on the store or a known image CDN", () =
   assert.equal(webProductUrl("https://user:pw@www.ajio.com/p/1", "ajio.com"), null);
   assert.equal(webImageUrl("https://cdn.shopify.com/s/files/1/shirt.jpg?v=12&track=me", "example.com"), "https://cdn.shopify.com/s/files/1/shirt.jpg?v=12");
   assert.equal(webImageUrl("https://target.scene7.com/is/image/Target/GUEST_1?wid=300", "target.com"), "https://target.scene7.com/is/image/Target/GUEST_1?wid=300");
+  assert.equal(webImageUrl("https://cdn.zeptonow.com/production/rice.png", "zepto.com"), "https://cdn.zeptonow.com/production/rice.png");
+  assert.equal(webImageUrl("https://cdn.zeptonow.com/production/rice.png", "example.com"), null);
   assert.equal(webImageUrl("https://tracker.example/pixel.jpg", "ajio.com"), null);
   assert.equal(webImageUrl("https://assets.ajio.com/medias/x.svg", "ajio.com"), null);
   assert.equal(productUrl("https://www.ajio.com/p/1", "web:ajio.com"), "https://www.ajio.com/p/1");
@@ -213,4 +255,29 @@ test("tracks a web store's cart with its own currency, and caps how many are tra
   await assert.rejects(setConsent("web:one-too-many.example", true, { token }), new RegExp(`up to ${maxWebStores}`));
   // Turning off a tracked store is always allowed.
   assert.equal((await setConsent("web:shop-1.example", false, { token })).enabled, false);
+});
+
+test("keeps a store's saved-for-later list beside its cart until the store shows a new one", async () => {
+  const user = randomUUID(), token = "s".repeat(64), code = "A1B2C3D4";
+  const pairing = await startPairing(digest(token), digest(code), "saved");
+  await approvePairing(user, pairing.id, code);
+  process.env.CARTFOLIO_FIXTURES = "0";
+  try {
+    const store = "web:ikea.com~ca" as const;
+    const { revision } = await setConsent(store, true, { token });
+    const lamp = { key: "r:1", name: "FADO Table lamp", variant: null, quantity: 1, pricePaise: 3499, priceCurrency: "CAD" as const,
+      url: "https://www.ikea.com/ca/en/p/-70096377", imageUrl: null, delivery: null };
+    const send = async (sequence: number, saved?: typeof lamp[]) => {
+      const observation = observationSchema.parse({ id: randomUUID(), store, sequence, revision, documentStartedAt: Date.now(),
+        capturedAt: new Date().toISOString(), kind: "snapshot", items: [], ...(saved ? { saved } : {}) });
+      assert.equal((await applyObservation(token, observation)).status, "applied");
+      const cart = (await dashboard(user)).carts.find(entry => entry.store === store)!;
+      assert.equal(cart.items.length, 0, "saved items never count as cart items");
+      return cart.wishlisted.map(item => item.name);
+    };
+    assert.deepEqual(await send(1, [lamp]), ["FADO Table lamp"]);
+    assert.deepEqual(await send(2), ["FADO Table lamp"], "a read without the list keeps it");
+    assert.deepEqual(await send(3, []), []);
+    assert.equal((await history(user, store)).entries.length, 0);
+  } finally { process.env.CARTFOLIO_FIXTURES = "1"; }
 });

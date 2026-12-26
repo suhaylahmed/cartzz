@@ -1,6 +1,7 @@
 import { parseDelivery } from "../../lib/delivery";
 import type { Item, PriceCurrency, Reading } from "../../lib/cart";
-import { toMinor, type DomRecipe, type JsonRecipe } from "../../lib/web-stores";
+import { toMinor, type DomRecipe, type JsonRecipe, type RowFields } from "../../lib/web-stores";
+import { estimateIn } from "../estimates";
 import { absoluteUrl, amounts, currencyOf, hash, imageSource, quantityFrom, safeKey, textOf, tidy, visible } from "./dom";
 
 function query(root: ParentNode, css: string | null | undefined, all = false): Element[] {
@@ -75,9 +76,11 @@ export function quantityIn(row: Element, css?: string | null, attribute?: string
     if (value) return value;
   }
   // A "− 2 +" stepper.
-  const decrease = row.querySelector("button[aria-label*=decrease i], button[aria-label*=minus i], button[aria-label*='remove one' i], " +
+  const decrease = row.querySelector("[aria-label*=decrease i], button[aria-label*=minus i], button[aria-label*='remove one' i], " +
     "button[class*=decrease i], button[class*=minus i], button" + testIds("decrease").split(", ").join(", button"));
-  const stepperValue = decrease?.parentElement && quantityFrom(tidy(decrease.parentElement.textContent)?.replace(/[−+-]/g, "").trim());
+  const stepper = decrease?.parentElement;
+  const stepperValue = stepper && (quantityFrom(textOf(stepper.querySelector("input"))) ??
+    quantityFrom(tidy(stepper.textContent)?.replace(/[−+-]/g, "").trim()));
   if (stepperValue) return stepperValue;
   // A plain "Qty 2" or "Quantity: 2" label.
   for (const node of row.querySelectorAll("span, div, p, label, dd, li")) {
@@ -89,30 +92,29 @@ export function quantityIn(row: Element, css?: string | null, attribute?: string
 }
 
 export function deliveryIn(row: Element, css?: string | null) {
-  const nodes = css ? query(row, css, true) : [...row.querySelectorAll("p, span, div")].filter(node => node.children.length < 3);
-  for (const node of nodes) {
+  if (!css) return estimateIn(row);
+  for (const node of query(row, css, true)) {
     const value = textOf(node);
-    if (!value || value.length > 160 || !/\b(?:deliver|arriv|get it|by\b|expected)/i.test(value)) continue;
+    if (!value || value.length > 160) continue;
     const delivery = parseDelivery(value);
     if (delivery) return delivery;
   }
   return null;
 }
 
-export function readDomRecipe(recipe: DomRecipe, fallback: PriceCurrency): Reading | null {
-  if (recipe.loading && first(document, recipe.loading)) return null;
-  const root = recipe.root ? first(document, recipe.root) : document.body;
-  if (!root) return null;
-  const rows = query(root, recipe.rows, true).filter(visible);
-  if (!rows.length) {
-    return recipe.empty && first(document, recipe.empty) ? { kind: "snapshot", items: [] } : null;
-  }
+/** The number of lines a store prints in its cart, such as "Cart (3)", when its recipe names one. */
+export function recipeCount(recipe: DomRecipe) {
+  const shown = recipe.count ? textOf(first(document, recipe.count))?.match(/\d{1,4}/)?.[0] : undefined;
+  return shown === undefined ? null : Number(shown);
+}
+
+/** Reads every row, or nothing when one is incomplete, so a half-rendered list is never recorded. */
+function readRows(rows: Element[], fields: RowFields, fallback: PriceCurrency, defaultQuantity: number | null = null): Item[] | null {
   const items: Item[] = [];
   const keys = new Set<string>();
   for (const row of rows) {
-    const { fields } = recipe;
     const name = textOf(first(row, fields.name));
-    const qty = quantityIn(row, fields.qty, fields.qtyAttr);
+    const qty = quantityIn(row, fields.qty, fields.qtyAttr) ?? fields.qtyDefault ?? defaultQuantity;
     if (!name || !qty) return null;
     const linkNode = fields.link ? first(row, fields.link) : row.querySelector("a[href]");
     const url = absoluteUrl(linkNode?.getAttribute("href"));
@@ -130,7 +132,25 @@ export function readDomRecipe(recipe: DomRecipe, fallback: PriceCurrency): Readi
       url, imageUrl: imageSource(first(row, fields.image ?? "img")), delivery: deliveryIn(row, fields.eta)
     });
   }
-  return { kind: "snapshot", items };
+  return items;
+}
+
+/** The store's saved-for-later list. Null means it is still rendering. */
+export function readSavedRows(recipe: DomRecipe, fallback: PriceCurrency) {
+  if (!recipe.saved) return null;
+  return readRows(query(document, recipe.saved.rows, true).filter(visible), recipe.saved.fields, fallback, 1);
+}
+
+export function readDomRecipe(recipe: DomRecipe, fallback: PriceCurrency): Reading | null {
+  if (recipe.loading && first(document, recipe.loading)) return null;
+  const root = recipe.root ? first(document, recipe.root) : document.body;
+  if (!root) return null;
+  const rows = query(root, recipe.rows, true).filter(visible);
+  if (!rows.length) {
+    return recipe.empty && first(document, recipe.empty) ? { kind: "snapshot", items: [] } : null;
+  }
+  const items = readRows(rows, recipe.fields, fallback);
+  return items && { kind: "snapshot", items };
 }
 
 function at(value: unknown, path: string | null | undefined): unknown {

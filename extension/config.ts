@@ -24,6 +24,7 @@ export function webStore(url: string): WebStoreId | undefined {
   if (!store || dedicatedStoreFor(url)) return undefined;
   if (new URL(url).origin === origin) return undefined;
   const domain = webDomain(store);
+  if (domain === "swiggy.com" && !/^\/instamart(?:\/|$)/i.test(new URL(url).pathname)) return undefined;
   return !dedicatedDomains.has(domain) || domain === "puma.com" || (domain === "temu.com" && webMarket(store)) ? store : undefined;
 }
 
@@ -58,9 +59,13 @@ export function patterns(store: CartStore) {
 export function frameCartPatterns(store: ReaderStore) {
   if (isWebStore(store)) {
     const entry = catalogEntry(store);
-    if (!entry || entry.needsLocation) return [];
+    if (!entry) return [];
     const cart = new URL(entry.cart);
-    return cart.pathname !== "/" && genericCartPath.test(cart.pathname) ? [cart.origin + cart.pathname.replace(/\/$/, "") + "*"] : [];
+    const match = (path: string) => path === "/" ? path : path.replace(/\/$/, "") + "*";
+    const paths = entry.logo === "amazon" ? [cart.pathname, "/cart"] : [cart.pathname];
+    const hosts = genericCartPath.test(cart.pathname) ? [...new Set([cart.hostname, ...entry.hosts])] : [cart.hostname];
+    if (entry.logo === "amazon" && cart.hostname.startsWith("www.")) hosts.push(cart.hostname.slice(4));
+    return hosts.flatMap(host => paths.map(path => "https://" + host + match(path)));
   }
   if (store === "culture-circle" || store === "desertcart" || store === "ebay") return [];
   const config = stores[store];
@@ -82,13 +87,18 @@ export function isReaderStore(store: CartStore | undefined): store is ReaderStor
 // Paths that are a cart on most shops. A recipe or catalog entry can name a store's own path.
 export const genericCartPath = /(?:^|\/)(?:cart|carts|bag|basket|trolley|viewcart|shoppingcart|shopping[-_]cart|shopping-bag|shoppingbag|my-cart|mycart|panier|warenkorb|carrito|carrello|carrinho|winkelwagen|koszyk|korzina)(?:\/|\.html?|\.php|\.aspx|$)|\/checkout\/cart|CheckoutCartDisplayView/i;
 
+const amazonCartPath = /^\/(?:gp\/cart\/view\.html|cart)\/?$/;
+
 export function webCartPage(store: WebStoreId, url: URL) {
   const catalog = catalogEntry(store);
+  // Amazon's "Added to cart" page is /cart/smart-wagon. It lists no items, so it is not the cart.
+  if (catalog?.logo === "amazon") return amazonCartPath.test(url.pathname);
   if (catalog) {
     const cart = new URL(catalog.cart);
-    if (cart.hash) return url.pathname.replace(/\/$/, "") === cart.pathname.replace(/\/$/, "") && url.hash === cart.hash;
+    const samePath = url.pathname.replace(/\/$/, "") === cart.pathname.replace(/\/$/, "");
+    if (cart.hash && samePath) return url.hash === cart.hash;
     if ((cart.pathname !== "/" || cart.hostname !== catalog.hosts[0]) && url.hostname === cart.hostname &&
-        url.pathname.replace(/\/$/, "") === cart.pathname.replace(/\/$/, "")) return true;
+        samePath) return true;
   }
   return genericCartPath.test(url.pathname);
 }
@@ -101,7 +111,7 @@ export function cartReaderStore(url: string): ReaderStore | undefined {
   const path = parsed.pathname;
   if (store === "culture-circle" && path + parsed.hash === cultureCircleCart) return store;
   if (store === "desertcart" && path + parsed.hash === desertcartCart) return store;
-  if (isAmazonStore(store) && /^\/(?:gp\/cart\/view\.html|cart)\/?$/.test(path)) return store;
+  if (isAmazonStore(store) && amazonCartPath.test(path)) return store;
   if ((store === "flipkart" || store === "shopsy") && /^\/viewcart\/?$/.test(path)) return store;
   if (store === "meesho" && /^\/mcheckout\/cart\/?$/.test(path)) return store;
   if (store === "temu" && path === stores.temu.cart) return store;

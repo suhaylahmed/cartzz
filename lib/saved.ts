@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { priceCurrency, storeId } from "./cart";
+import { cartStore, priceCurrency } from "./cart";
 import { itemCondition, comparisonMode, comparisonProductUrl, comparisonUrl, dateRange } from "./comparison";
 
 // A product kept from "Find live prices". It's a snapshot: the price is what the store showed when it was found.
@@ -20,7 +20,7 @@ export const savedOffer = z.strictObject({
   checkedAt: z.iso.datetime({ offset: true }),
   mode: comparisonMode,
   foundFor: z.string().trim().min(1).max(220),
-  foundIn: storeId,
+  foundIn: cartStore,
 });
 export type SavedOffer = z.infer<typeof savedOffer>;
 

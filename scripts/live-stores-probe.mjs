@@ -9,23 +9,26 @@ import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { chromium } from "playwright";
 import { storePermissionPatterns } from "../lib/cart.ts";
-import { webCatalog, webPermissionPatterns } from "../lib/web-stores.ts";
+import { allWebStorefronts, catalogStoreId, webPermissionPatterns } from "../lib/web-stores.ts";
 import { build } from "esbuild";
 
 // The extension's own cart reader, bundled for a look at pages where nothing synced.
 const readerBundle = (await build({ stdin: { resolveDir: resolve("."), contents: `
-  import { heuristicCart } from "./extension/generic/heuristic";
+  import { cartPageEvidence, heuristicCart } from "./extension/generic/heuristic";
   import { textOf } from "./extension/generic/dom";
   import { quantityIn, unitPriceFrom } from "./extension/generic/recipe";
   globalThis.__cf = { run(fallback) {
-    const result = heuristicCart(fallback);
+    const evidence = cartPageEvidence();
+    if (!evidence) return null;
+    const result = heuristicCart(fallback, evidence);
     return { reading: result.reading, rows: result.rows.length, confident: result.confident,
       rowInfo: result.rows.slice(0, 3).map(row => ({ text: textOf(row), qty: quantityIn(row), price: unitPriceFrom(row, quantityIn(row) ?? 1, fallback) })) };
-  } };`, loader: "ts" }, bundle: true, write: false, format: "iife" })).outputFiles[0].text;
+  } };`, loader: "ts" }, bundle: true, write: false, format: "iife",
+  define: { __APP_ORIGIN__: '""', __DEMO__: "false" } })).outputFiles[0].text;
 
 const origin = process.env.CARTFOLIO_ORIGIN || "http://127.0.0.1:3093";
 const out = resolve(process.env.CARTFOLIO_PROBE_DIR || "probe-results");
-const addLabel = /^(add to (cart|bag|basket|trolley)|add to shopping (cart|bag)|in den einkaufswagen|add$|\+ add|add item)/i;
+const addLabel = /^(add (\d+ items? )?to (cart|bag|basket|trolley)|add to shopping (cart|bag)|in den einkaufswagen|add$|\+ add|add item)/i;
 
 // Search page and product-link pattern for each store. Queries avoid sizes and colours where possible.
 const plans = {
@@ -39,6 +42,8 @@ const plans = {
   "web:lenskart.com": { search: "https://www.lenskart.com/sunglasses.html", product: /lenskart\.com\/[a-z0-9-]+-\d{4,}\.html/ },
   "web:decathlon.in": { search: "https://www.decathlon.in/search?query=water%20bottle", product: /\/p\/\d/ },
   "web:ikea.com": { search: "https://www.ikea.com/in/en/search/?q=mug", product: /\/in\/en\/p\// },
+  "web:ikea.com~us": { search: "https://www.ikea.com/us/en/search/?q=mug", product: /\/us\/en\/p\// },
+  "web:ikea.com~ca": { search: "https://www.ikea.com/ca/en/search/?q=lamp", product: /\/ca\/en\/p\// },
   "web:blinkit.com": { search: "https://blinkit.com/s/?q=salt", product: /\/prn\// },
   "web:zepto.com": { search: "https://www.zepto.com/search?query=salt", product: /\/pn\// },
   "web:swiggy.com": { search: "https://www.swiggy.com/instamart/search?query=salt", product: /\/instamart\/item\// },
@@ -51,6 +56,8 @@ const plans = {
   "web:shein.com": { search: "https://us.shein.com/pdsearch/water%20bottle/", product: /-p-\d+\.html/ },
   "web:noon.com": { search: "https://www.noon.com/uae-en/search/?q=usb%20cable", product: /\/p\/?(\?|$)/ },
   "web:costco.com": { search: "https://www.costco.com/s?keyword=water+bottle", product: /\.product\.\d+\.html/ },
+  "web:ebay.ca": { search: "https://www.ebay.ca/sch/i.html?_nkw=usb+cable&LH_BIN=1", product: /\/itm\/\d{9,}/ },
+  ebay: { search: "https://www.ebay.com/sch/i.html?_nkw=usb+cable&LH_BIN=1", product: /\/itm\/\d{9,}/, cart: "https://cart.ebay.com/" },
   "amazon-uk": { search: "https://www.amazon.co.uk/s?k=usb+cable", product: /\/dp\/[A-Z0-9]{10}/, cart: "https://www.amazon.co.uk/gp/cart/view.html" },
   "amazon-de": { search: "https://www.amazon.de/s?k=usb+kabel", product: /\/dp\/[A-Z0-9]{10}/, cart: "https://www.amazon.de/gp/cart/view.html" },
   "amazon-ae": { search: "https://www.amazon.ae/s?k=usb+cable", product: /\/dp\/[A-Z0-9]{10}/, cart: "https://www.amazon.ae/gp/cart/view.html" }
@@ -100,8 +107,9 @@ try {
 
   for (const id of ids) {
     const plan = plans[id];
-    const entry = webCatalog.find(item => "web:" + item.domain === id);
+    const entry = allWebStorefronts.find(item => catalogStoreId(item) === id);
     const result = { store: id, name: entry?.name ?? id, steps: [] };
+    const probedAt = new Date().toISOString();
     results.push(result);
     const note = text => { result.steps.push(text); console.log(`[${id}] ${text}`); };
     const shop = await browser.newPage();
@@ -205,6 +213,10 @@ try {
         result.items = synced.items.map(item => ({ name: item.name, variant: item.variant, quantity: item.quantity,
           price: item.pricePaise, currency: item.priceCurrency ?? "INR", image: !!item.imageUrl, url: !!item.url }));
         note("dashboard: " + JSON.stringify(result.items));
+        // The probe only adds, so a removal in the history means a half-loaded cart was recorded.
+        const past = await (await browser.request.get(origin + "/api/history?store=" + encodeURIComponent(id))).json();
+        const changes = (past.entries ?? []).filter(change => change.observedAt >= probedAt);
+        note("history: " + (changes.map(change => change.kind + " " + change.item.name.slice(0, 40)).join("; ") || "none"));
       } else {
         const current = await cart(id);
         result.outcome = current?.attention ? "attention" : current?.baseline ? "empty-read" : "nothing";

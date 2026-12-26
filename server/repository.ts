@@ -1,6 +1,6 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
-import { type Cart, type CartStore, type Change, type History, type Item, type Observation, type StoreId,
-  amazonStoreIds, coreStoreIds, isAmazonStore, isWebStore, myntraBagKey, productImageUrl, productUrl, reconcile, storeCurrency, storeIds } from "../lib/cart";
+import { type Cart, type CartStore, type Change, type History, type HistoryPage, type HistoryScope, type Item, type Observation, type StoreId,
+  amazonStoreIds, cartPrintsDelivery, coreStoreIds, deliveryProductIdentity, isAmazonStore, isWebStore, myntraBagKey, productImageUrl, productUrl, reconcile, storeCurrency, storeIds } from "../lib/cart";
 import { allWebStorefronts, catalogStoreId, cleanStoreName, defaultWebStores, maxWebStores, retailerRegions, webDomain,
   type RegionalRetailer } from "../lib/web-stores";
 import type { z } from "zod";
@@ -162,8 +162,10 @@ export async function deviceState(token: string) {
   const db = await database();
   const device = await activeDevice(db, token);
   const { carts, defaultsPending, webAvailable } = await readCarts(db, device.user_id);
-  return { defaultsPending, webAvailable, carts: carts.map(({ store, enabled, available, revision, baseline, attention }) =>
-    ({ store, enabled, available, revision, baseline, attention })) };
+  return { defaultsPending, webAvailable, carts: carts.map(({ store, enabled, available, revision, baseline, attention, items, wishlisted }) =>
+    // The extension sends a product page's delivery date only for products already in the cart.
+    ({ store, enabled, available, revision, baseline, attention,
+      products: [...new Set([...items, ...wishlisted].map(item => deliveryProductIdentity(item.url, store, item.variant)).filter(id => id !== null))] })) };
 }
 
 export async function enableDefaultStores(token: string) {
@@ -254,6 +256,22 @@ export async function applyObservation(token: string, observation: Observation) 
         [user, store, JSON.stringify(items), sequence]);
       return { status: "applied" as const };
     }
+    if (observation.kind === "delivery") {
+      let matched = false;
+      const dated = (items: Item[]) => {
+        const matches = items.filter(item => deliveryProductIdentity(item.url, store, item.variant) === observation.product);
+        const [line] = matches;
+        if (matches.length !== 1 || line.delivery) return items;
+        matched = true;
+        return items.map(item => item === line ? { ...item, delivery: observation.delivery } : item);
+      };
+      const items = dated(row.items), wishlisted = dated(row.wishlisted ?? []);
+      if (!matched) return { status: "stale" as const };
+      // The cart itself was not read, so its sync time, history and confirmation stay as they are.
+      await db.query("update cartfolio.carts set items = $3, wishlisted = $4, last_sequence = $5 where user_id = $1 and store = $2",
+        [user, store, JSON.stringify(items), row.wishlisted ? JSON.stringify(wishlisted) : null, sequence]);
+      return { status: "applied" as const };
+    }
     if (documentStartedAt < Number(row.last_document)) return { status: "stale" as const };
     const reconnecting = row.synced_at && !row.baseline && Number(row.last_document) === 0;
     const presence = observation.kind === "bag-presence" || observation.kind === "amazon-presence";
@@ -277,7 +295,8 @@ export async function applyObservation(token: string, observation: Observation) 
       pricePaise: (line.priceCurrency ?? "INR") === currency ? line.pricePaise : null,
       priceCurrency: currency === "INR" ? undefined : currency
     };
-    const reading = observation.kind === "snapshot" ? { kind: "snapshot" as const, items: observation.items.map(clean) }
+    const reading = observation.kind === "snapshot" ? { kind: "snapshot" as const, items: observation.items.map(clean),
+      confirmedAddedKey: isWebStore(store) && !reconnecting ? observation.confirmedAddedKey : undefined }
       : { kind: "add" as const, item: clean(observation.item) };
     if (observation.kind === "bag-presence" && reading.kind === "add") {
       const style = reading.item.url?.match(/\/(\d+)\/buy\/?$/)?.[1];
@@ -295,14 +314,18 @@ export async function applyObservation(token: string, observation: Observation) 
       reading.item.pricePaise = previous?.pricePaise ?? reading.item.pricePaise;
     }
     const day = new Intl.DateTimeFormat("en-CA", {
-      timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit"
+      // The earliest calendar day anywhere, so an estimate for today is kept wherever the shopper is.
+      timeZone: "Etc/GMT+12", year: "numeric", month: "2-digit", day: "2-digit"
     }).format(new Date());
-    const next = reconcile(row.items, row.baseline, reading, isAmazonStore(store) ? day : undefined);
+    const next = reconcile(row.items, row.baseline, reading, cartPrintsDelivery(store) ? undefined : day);
+    const savedDates = new Map((row.wishlisted ?? []).filter(item => item.delivery && item.delivery.to >= day).map(item => [item.key, item.delivery]));
     const time = new Date(Math.min(Date.parse(capturedAt), Date.now())).toISOString();
     await db.query("update cartfolio.carts set baseline = $3, attention = $4, synced_at = $5, items = $6, " +
-      "last_sequence = $7, last_document = $8 where user_id = $1 and store = $2",
+      "last_sequence = $7, last_document = $8, wishlisted = coalesce($9::jsonb, wishlisted) where user_id = $1 and store = $2",
     [user, store, next.baseline, presence || (observation.kind === "add" && (row.attention || !next.baseline)), time,
-      JSON.stringify(next.items), sequence, documentStartedAt]);
+      JSON.stringify(next.items), sequence, documentStartedAt,
+      observation.kind === "snapshot" && observation.saved ? JSON.stringify(observation.saved.map(clean)
+        .map(item => ({ ...item, delivery: item.delivery ?? savedDates.get(item.key) ?? null }))) : null]);
     if (next.changes.length) {
       await db.query("insert into cartfolio.history(user_id, store, observed_at, change) " +
         "select $1, $2, $3, value from jsonb_array_elements($4::jsonb)",
@@ -316,17 +339,19 @@ export async function applyObservation(token: string, observation: Observation) 
   });
 }
 
-export async function history(user: string, store: CartStore, before?: string) {
+export async function history(user: string, scope: HistoryScope, before?: string): Promise<HistoryPage> {
   const db = await database();
-  const sources = store === "amazon" ? [...amazonStoreIds] : [store];
+  const sources = scope === "amazon" ? [...amazonStoreIds] : [scope];
+  const scopeFilter = scope === "all" ? "" : " and store = any($3::text[])";
   const { rows } = await db.query<{ id: string; store: CartStore; observed_at: Date | string; change: Change }>(
-    "select id, store, observed_at, change from cartfolio.history where user_id = $1 and store = any($2::text[]) " +
-    "and ($3::bigint is null or id < $3::bigint) order by id desc limit 31", [user, sources, before ?? null]
+    "select id, store, observed_at, change from cartfolio.history where user_id = $1 " +
+    "and ($2::bigint is null or id < $2::bigint)" + scopeFilter + " order by id desc limit 31",
+    scope === "all" ? [user, before ?? null] : [user, before ?? null, sources]
   );
   const page: History[] = rows.slice(0, 30).map(row => ({
     id: String(row.id), store: row.store, observedAt: new Date(row.observed_at).toISOString(), ...row.change
   }));
-  if (store === "flipkart") await restoreFlipkartLinks(db, user, page.map(entry => entry.item));
+  await restoreFlipkartLinks(db, user, page.filter(entry => entry.store === "flipkart").map(entry => entry.item));
   return { entries: page, next: rows.length > 30 ? page.at(-1)!.id : null };
 }
 

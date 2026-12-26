@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { catalogEntry, currencyCodes, isWebStore, onDomain, prettyDomain, registrableDomain, storefrontCurrency, webCartUrl, webDomain, webImageUrl, webProductUrl, webStoreFor, type WebStoreId } from "./web-stores.ts";
+import { catalogEntry, currencyCodes, isWebStore, onDomain, prettyDomain, registrableDomain, storefrontCurrency, storeMarket, webCartUrl, webDomain, webImageUrl, webProductUrl, webStoreFor, type WebStoreId } from "./web-stores.ts";
 
 export { isWebStore, type WebStoreId } from "./web-stores.ts";
 
@@ -74,6 +74,10 @@ export function isAmazonStore(store: CartStore): store is AmazonStore {
   return amazonStoreIds.some(id => id === store);
 }
 
+export function usesAmazonCart(store: CartStore) {
+  return isAmazonStore(store) || (isWebStore(store) && catalogEntry(store)?.logo === "amazon");
+}
+
 export function storeBrand(store: CartStore): Exclude<StoreId, Exclude<AmazonStore, "amazon">> | WebStoreId {
   if (isWebStore(store)) return store;
   return isAmazonStore(store) ? "amazon" : store;
@@ -143,24 +147,34 @@ const base = {
   capturedAt: z.iso.datetime()
 };
 export const observationSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ ...base, kind: z.literal("snapshot"), items: z.array(itemSchema).max(150) })
-    .refine(x => new Set(x.items.map(line => line.key)).size === x.items.length),
+  z.strictObject({ ...base, kind: z.literal("snapshot"), items: z.array(itemSchema).max(150),
+    // The store's own saved-for-later list, when its cart page shows one. Left out when it wasn't read.
+    saved: z.array(itemSchema).max(150).optional(), confirmedAddedKey: itemSchema.shape.key.optional() })
+    .refine(x => [x.items, x.saved ?? []].every(lines => new Set(lines.map(line => line.key)).size === lines.length))
+    .refine(x => !x.confirmedAddedKey || x.items.some(item => item.key === x.confirmedAddedKey)),
   z.strictObject({ ...base, kind: z.literal("add"), item: itemSchema }),
-  z.strictObject({ ...base, store: z.enum(amazonStoreIds), kind: z.literal("amazon-presence"), item: itemSchema }),
+  z.strictObject({ ...base, store: cartStore.refine(usesAmazonCart), kind: z.literal("amazon-presence"), item: itemSchema }),
   z.strictObject({ ...base, store: z.literal("myntra"), kind: z.literal("bag-presence"), item: itemSchema }),
   z.strictObject({ ...base, store: z.literal("myntra"), kind: z.literal("wishlist"), item: itemSchema, saved: z.boolean() }),
+  // A delivery estimate from the product page of something already in the cart.
+  z.strictObject({ ...base, kind: z.literal("delivery"), product: z.string().min(2).max(300), delivery }),
   z.strictObject({ ...base, kind: z.literal("attention") })
 ]);
 export type Observation = z.infer<typeof observationSchema>;
-export type Reading = { kind: "snapshot"; items: Item[] } | { kind: "add"; item: Item } | { kind: "attention" }
+export type Reading = { kind: "snapshot"; items: Item[]; saved?: Item[]; confirmedAddedKey?: string } | { kind: "add"; item: Item } | { kind: "attention" }
   | { kind: "wishlist"; item: Item; saved: boolean } | { kind: "bag-presence"; item: Item } | { kind: "amazon-presence"; item: Item };
 export function cartContents(items: readonly Pick<Item, "key" | "quantity">[]) {
   return JSON.stringify(items.map(item => [item.key, item.quantity]).sort());
 }
 
+/** Stores whose own cart prints each item's date. There, a line without one means the store withdrew it. */
+export const cartPrintsDelivery = (store: CartStore) => store === "myntra" || store === "flipkart" || store === "nykaa";
+
 export type Cart = {
   store: CartStore; enabled: boolean; available: boolean; revision: number;
-  baseline: boolean; attention: boolean; syncedAt: string | null; items: Item[]; wishlisted: Item[];
+  baseline: boolean; attention: boolean; syncedAt: string | null; items: Item[];
+  /** Myntra's wishlist, or the saved-for-later list of a store whose cart page has one. */
+  wishlisted: Item[];
 };
 
 export function groupCarts(carts: Cart[]) {
@@ -176,6 +190,9 @@ export function groupCarts(carts: Cart[]) {
 }
 export type Change = { kind: "added" | "removed" | "quantity"; item: Item; previousQuantity: number | null };
 export type History = Change & { id: string; store: CartStore; observedAt: string };
+export const historyScope = z.union([z.literal("all"), cartStore]);
+export type HistoryScope = z.infer<typeof historyScope>;
+export type HistoryPage = { entries: History[]; next: string | null };
 
 export function cartUrl(store: CartStore) {
   if (isWebStore(store)) return webCartUrl(store);
@@ -268,6 +285,72 @@ export function productUrl(input: string | null, store: CartStore, demoOrigin?: 
   } catch { return null; }
 }
 
+/**
+ * Identifies a product across the links a store uses for it, so a cart line can be matched to its product page.
+ * A cart may link "/p/-70437814" while the page is "/p/barlast-floor-lamp-s70437814/", or use another language's host.
+ */
+export function productIdentity(input: string | null | undefined, store: CartStore): string | null {
+  const safe = productUrl(input ?? null, store);
+  if (!safe) return null;
+  const url = new URL(safe);
+  const asin = url.pathname.match(/^\/dp\/([A-Z0-9]{10})$/)?.[1];
+  if (asin) return "#" + asin;
+  const goods = url.searchParams.get("goods_id");
+  if (goods && /^\d{6,20}$/.test(goods)) return "#" + goods;
+  const segments = url.pathname.split("/").filter(Boolean).reverse();
+  const number = (text: string) => text.match(/^[a-z]?(\d{6,20})$/i)?.[1];
+  // A segment that is only an ID wins over digits inside a product's name.
+  const id = segments.map(segment => number(segment.replace(/\.(?:html?|p)$/i, ""))).find(Boolean)
+    ?? segments.flatMap(segment => segment.split(/[-_.]/).reverse()).map(number).find(Boolean);
+  if (id) return "#" + id;
+  const path = url.pathname.toLowerCase().replace(/\/$/, "").replace(/^\/[a-z]{2}(?:[-_/][a-z]{2})?(?=\/)/, "").replace(/^\/collections\/[^/]+(?=\/products\/)/, "");
+  return path.length > 1 ? path.slice(0, 300) : null;
+}
+
+const deliveryOptionParams = new Set(["variant", "var", "pid", "sku", "skuid", "sku_id", "swatch", "size"]);
+
+/** A product-page estimate can be reused only when the selection agrees with the cart line. */
+export function deliveryProductIdentity(input: string | null | undefined, store: CartStore, variant?: string | null) {
+  const safe = productUrl(input ?? null, store);
+  const product = productIdentity(safe, store);
+  if (!safe || !product) return null;
+  const options = new URLSearchParams();
+  for (const [key, value] of new URL(safe).searchParams) {
+    if (deliveryOptionParams.has(key.toLowerCase())) options.set(key.toLowerCase(), value);
+  }
+  if (!options.size) return variant && !usesAmazonCart(store) ? null : product;
+  options.sort();
+  const identity = product + "?" + options;
+  return identity.length <= 300 ? identity : null;
+}
+
+const marketZones: Record<string, string[]> = {
+  in: ["Asia/Kolkata"], us: ["America/New_York", "America/Chicago", "America/Denver", "America/Phoenix", "America/Los_Angeles", "America/Anchorage", "Pacific/Honolulu"],
+  ca: ["America/Toronto", "America/Vancouver", "America/Edmonton", "America/Winnipeg", "America/Regina", "America/Halifax", "America/St_Johns"],
+  mx: ["America/Mexico_City", "America/Tijuana", "America/Cancun"], br: ["America/Sao_Paulo", "America/Manaus"], cl: ["America/Santiago"], cr: ["America/Costa_Rica"],
+  sv: ["America/El_Salvador"], gt: ["America/Guatemala"], hn: ["America/Tegucigalpa"], ni: ["America/Managua"], gb: ["Europe/London"], ie: ["Europe/Dublin"],
+  pt: ["Europe/Lisbon"], de: ["Europe/Berlin"], fr: ["Europe/Paris"], it: ["Europe/Rome"], es: ["Europe/Madrid", "Atlantic/Canary"], nl: ["Europe/Amsterdam"],
+  be: ["Europe/Brussels"], se: ["Europe/Stockholm"], pl: ["Europe/Warsaw"], tr: ["Europe/Istanbul"], ru: ["Europe/Moscow", "Asia/Yekaterinburg", "Asia/Novosibirsk", "Asia/Vladivostok"],
+  ae: ["Asia/Dubai"], sa: ["Asia/Riyadh"], eg: ["Africa/Cairo"], za: ["Africa/Johannesburg"], jp: ["Asia/Tokyo"], sg: ["Asia/Singapore"],
+  au: ["Australia/Sydney", "Australia/Brisbane", "Australia/Adelaide", "Australia/Darwin", "Australia/Perth"]
+};
+
+export function marketTimeZone(market: string) {
+  return marketZones[market]?.[0];
+}
+/**
+ * The time zone "today" and "tomorrow" mean on a store's page. The shopper's own zone is used when it is one of the
+ * store's country's; otherwise the country's main zone, for a computer set to another country's clock.
+ */
+export function storeTimeZone(store: CartStore, own = Intl.DateTimeFormat().resolvedOptions().timeZone, now = new Date()) {
+  const market = isWebStore(store) ? storeMarket(store) : store === "ebay" || store === "temu" ? "us" : store === "ozon" ? "ru"
+    : isAmazonStore(store) && store !== "amazon" ? store.slice(7).replace("uk", "gb") : "in";
+  const zones = market ? marketZones[market] : undefined;
+  if (!zones) return own;
+  const clock = (timeZone: string) => new Intl.DateTimeFormat("en-CA", { timeZone, dateStyle: "short", timeStyle: "short" }).format(now);
+  return zones.some(zone => clock(zone) === clock(own)) ? own : zones[0];
+}
+
 export function retailerProductUrl(item: Pick<Item, "url" | "key">, store: CartStore): string | null {
   return productUrl(item.url, store) ??
     (isAmazonStore(store) && /^[A-Z0-9]{10}$/i.test(item.key) ? "https://" + stores[store].host + "/dp/" + item.key.toUpperCase() : null);
@@ -329,6 +412,7 @@ export function reconcile(current: Item[], baseline: boolean, reading: Extract<R
       const previous = before.get(item.key);
       const delivery = previous?.delivery;
       return {
+        // Most carts print no date, so a snapshot without one keeps the estimate already found until it passes.
         ...item, url: item.url ?? previous?.url ?? null, imageUrl: item.imageUrl ?? previous?.imageUrl ?? null,
         delivery: !item.delivery && keepDeliveryFrom && delivery && delivery.to >= keepDeliveryFrom ? delivery : item.delivery
       };
@@ -346,13 +430,13 @@ export function reconcile(current: Item[], baseline: boolean, reading: Extract<R
     next = [...current.filter(line => line.key !== item.key), item];
   }
   const changes: Change[] = [];
-  if (baseline || reading.kind === "add") {
-    for (const item of observed) {
-      const previous = before.get(item.key);
-      if (!previous) changes.push({ kind: "added", item, previousQuantity: null });
-      else if (previous.quantity !== item.quantity) {
-        changes.push({ kind: "quantity", item, previousQuantity: previous.quantity });
-      }
+  for (const item of observed) {
+    // Initial imports show the existing cart. Only a separately confirmed add is history on that read.
+    if (!baseline && reading.kind === "snapshot" && reading.confirmedAddedKey !== item.key) continue;
+    const previous = before.get(item.key);
+    if (!previous) changes.push({ kind: "added", item, previousQuantity: null });
+    else if (previous.quantity !== item.quantity) {
+      changes.push({ kind: "quantity", item, previousQuantity: previous.quantity });
     }
   }
   if (baseline && reading.kind === "snapshot") {

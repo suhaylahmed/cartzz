@@ -8,6 +8,7 @@
 import re
 
 from .products import FIELDS, audiences, category, extract, normalize
+from .pricing import minor_digits, minor_factor
 
 # Kinds of product a title may name, used when the AI's plan is missing. Longer names come first.
 NOUNS = re.compile(
@@ -207,7 +208,7 @@ def search_prompts(mode, market, currency, query, *, item="", kind="", needs="",
                 f"retailers with a lower price. {RULES[mode]}{also} {page} Product: {' '.join(filter(None, (query, number)))}"]
     if mode == "similar":
         instead = f" The shopper has {item} in the cart, so don't return that item itself." if item else ""
-        price = f" Prefer prices around or below {currency} {budget / 100:.2f}." if budget else ""
+        price = f" Prefer prices around or below {currency} {budget / minor_factor(currency):.{minor_digits(currency)}f}." if budget else ""
         suited = f" It should suit: {needs}." if needs else ""
         value = (f"Find the best-value {kind or query} from other brands at different stores in {market}. "
                  f"{RULES[mode]}{suited}{price}{also} {page} Search for: {kind or query} {needs}").rstrip()

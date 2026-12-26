@@ -1,14 +1,15 @@
 import hmac
 import json
 import os
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 from dotenv import load_dotenv
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 from scrapling.parser import Selector
 
 from .browser import Fetcher
@@ -22,16 +23,37 @@ load_dotenv()
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
 
+class Market(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    country: str = Field(pattern=r"^[A-Z]{2}$")
+    name: str = Field(min_length=1, max_length=80)
+    timeZone: str | None = Field(default=None, max_length=80)
+
+    @field_validator("timeZone")
+    @classmethod
+    def valid_time_zone(cls, value):
+        if value is not None:
+            try:
+                ZoneInfo(value)
+            except (ValueError, ZoneInfoNotFoundError):
+                raise ValueError("Invalid time zone") from None
+        return value
+
+
 class Item(BaseModel):
     model_config = ConfigDict(extra="forbid")
     store: Literal["amazon", "flipkart", "myntra", "nykaa", "adidas", "nike", "reebok", "puma", "culture-circle",
                    "shopsy", "amazon-us", "amazon-ca", "amazon-uk", "amazon-de", "amazon-ae",
-                   "ebay", "ozon", "desertcart", "meesho", "temu"]
+                   "ebay", "ozon", "desertcart", "meesho", "temu"] | Annotated[str, StringConstraints(
+                       max_length=87,
+                       pattern=r"^web:[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+(~[a-z]{2})?$")]
     name: str = Field(min_length=1, max_length=220)
     variant: str | None = Field(default=None, max_length=120)
     url: str | None = Field(default=None, max_length=550)
     quantity: int = Field(default=1, ge=1, le=999)
     pricePaise: int | None = Field(default=None, ge=0, le=1_000_000_000)
+    priceCurrency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
+    market: Market | None = None
     # Live price agent only: which search to run, and the shopper's own search wording if they edited it.
     mode: Literal["exact", "similar", "used"] = "exact"
     query: str | None = Field(default=None, min_length=2, max_length=200)
@@ -110,7 +132,7 @@ def search_offers(item: Item, authorization: str = Header(default=""), accept: s
             raise HTTPException(status_code=503, detail="The selected AI provider’s API key is not configured.")
         # The selected search provider discovers listings and the live verifier streams price evidence.
         return activity_response(live_price_events(item.model_dump(exclude_unset=True, exclude={"mode", "query", "fresh"}), item.mode, item.query, item.fresh))
-    if price_market(item.store)[1] != "INR":
+    if item.store.startswith("web:") or (item.priceCurrency or price_market(item.store)[1]) != "INR":
         raise HTTPException(status_code=400, detail="This market uses the live price comparison stream.")
     if not os.getenv("GEMINI_API_KEY"):
         raise HTTPException(status_code=503, detail="The Gemini API key is not configured.")

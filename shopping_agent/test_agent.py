@@ -11,6 +11,7 @@ from .browser import Fetcher, browser_session, checked_url
 from .offers import KEYS, compare, compatible_titles, matches, parse_offers
 from .providers import AgentError, Budget, Providers
 from .research import research, validate_result, write_csv
+from .live_prices import LiveRun
 from .service import app
 
 HOST = "shop.example"
@@ -109,6 +110,24 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), final)
         events.assert_called_once_with(item, "exact", None, False)
+
+    def test_aliexpress_stream_uses_the_cart_currency_and_market(self):
+        item = {
+            "store": "web:aliexpress.com", "name": "Fishing Reel", "variant": "Left hand",
+            "url": "https://www.aliexpress.com/item/1005009867517367.html",
+            "pricePaise": 8396, "priceCurrency": "CAD",
+            "market": {"country": "CA", "name": "Canada", "timeZone": "America/Toronto"},
+        }
+        headers = {"Authorization": "Bearer " + "a" * 32, "Accept": "application/x-ndjson"}
+        final = {"type": "done", "checked": 0, "found": 0}
+        with patch.dict("os.environ", {"CARTFOLIO_AGENT_TOKEN": "a" * 32, "CARTFOLIO_AI_PROVIDER": "gemini",
+                                      "GEMINI_API_KEY": "test"}), \
+                patch("shopping_agent.service.live_price_events", return_value=iter([json.dumps(final) + "\n"])) as events:
+            response = TestClient(app).post("/compare", json=item, headers=headers)
+        self.assertEqual(response.status_code, 200)
+        events.assert_called_once_with(item, "exact", None, False)
+        run = LiveRun(events.call_args.args[0])
+        self.assertEqual((run.market, run.currency, run.locale, run.time_zone), ("Canada", "CAD", "en-CA", "America/Toronto"))
 
 
 class BrowserTests(unittest.TestCase):

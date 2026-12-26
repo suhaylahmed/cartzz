@@ -2,12 +2,17 @@ import type { PriceCurrency, Reading } from "../../lib/cart";
 import { catalogEntry, recipeSchema, storefrontCurrency, type Recipe, type WebStoreId } from "../../lib/web-stores";
 import type { Adapter } from "../adapters";
 import { cartReaderStore, storeFor, webCartPage } from "../config";
+import { bundledRecipe } from "../recipes";
 import { absoluteUrl, currencyOf, pageCurrency } from "./dom";
 import { cartPageEvidence, heuristicCart, matchesCartCount, visibleCartDrawer } from "./heuristic";
+import { inSideCart, sideCartContents } from "./side-cart";
 import { detectPlatform, fetchPlatformCart, type Platform } from "./platforms";
-import { addConfirmed, cartBadgeCount, isAddControl, previewFor } from "./product";
-import { fetchJsonRecipe, readDomRecipe, recipeCartPage } from "./recipe";
+import { addConfirmed, cartBadgeCount, isAddControl, openCartDrawer, previewFor } from "./product";
+import { fetchJsonRecipe, readDomRecipe, readSavedRows, recipeCartPage, recipeCount } from "./recipe";
 import { maskedSkeleton } from "./skeleton";
+
+/** How long a store's recipe may fail on a loaded cart page before the heuristic is used instead. */
+const recipeGrace = 3000;
 
 /**
  * Reads any shop's cart. In order: the platform's own cart JSON (Shopify, WooCommerce, Magento, BigCommerce),
@@ -17,26 +22,52 @@ import { maskedSkeleton } from "./skeleton";
 export function genericAdapter(store: WebStoreId): Adapter & { subscribe(listener: () => void): void } {
   const listeners = new Set<() => void>();
   const notify = () => { for (const listener of listeners) listener(); };
-  let recipe: Recipe | null = null;
+  // Known from the start, so an early heuristic read never records rougher lines than the recipe's.
+  let recipe: Recipe | null = bundledRecipe(store);
   let platform: Platform | null | undefined;
   let fetched: Reading | null = null;
   let fetchedAt: number | undefined;
   let fetching = false;
   let refetchQueued = false;
   let watchCartUntil = 0;
+  let confirmAdd: { alreadyVisible: boolean; until: number } | undefined;
   let learning = false;
   let unsureSince = 0;
+  let recipeFailingSince = 0;
+  let recipeCheck: ReturnType<typeof setTimeout> | undefined;
+  let savedMissingSince = 0;
+  let savedCheck: ReturnType<typeof setTimeout> | undefined;
   let lastFetch = 0;
   let lastDetection = 0;
   let disposed = false;
   const lifecycle = new AbortController();
 
-  const fallback = (): PriceCurrency => pageCurrency() ?? currencyOf(catalogEntry(store)?.currency) ?? storefrontCurrency(store) ?? "INR";
+  const catalog = catalogEntry(store);
+  const bareSelector = store === "web:zepto.com" ? "button[data-mode][data-show-variant-selector]" : undefined;
+  const fallback = (): PriceCurrency => pageCurrency() ?? currencyOf(catalog?.currency) ?? storefrontCurrency(store) ?? "INR";
   const canFetchCart = () => !!platform || (!!recipe && "json" in recipe);
   const selfReads = () => fetched !== null;
-  const onCartPage = () => cartReaderStore(location.href) === store || !!(recipe && !("json" in recipe) && recipeCartPage(recipe));
+  const onCartPage = () => (cartReaderStore(location.href) === store &&
+    !(catalog?.cartDrawer && location.hash === new URL(catalog.cart).hash)) ||
+    !!(recipe && !("json" in recipe) && recipeCartPage(recipe));
   const eligible = () => storeFor(location.href) === store && (onCartPage() ||
     !/(?:^|\/)(?:account|sign-?in|log-?in|auth|orders?|address|payment|checkout|captcha|blocked)(?:\/|$)/i.test(location.pathname));
+
+  /**
+   * Adds the store's saved-for-later list to a cart reading. The list can render after the cart, so it counts as
+   * empty only once it has been missing for a few seconds. Until then the saved items already stored are kept.
+   */
+  function withSaved(reading: Extract<Reading, { kind: "snapshot" }>): Reading {
+    if (!recipe || "json" in recipe || !recipe.saved || !onCartPage()) return reading;
+    const saved = readSavedRows(recipe, fallback());
+    if (!saved) return reading;
+    if (saved.length) { savedMissingSince = 0; return { ...reading, saved }; }
+    savedMissingSince ||= Date.now();
+    if (Date.now() - savedMissingSince >= 3000) return { ...reading, saved };
+    clearTimeout(savedCheck);
+    savedCheck = setTimeout(notify, 3100);
+    return reading;
+  }
 
   async function refetch() {
     if (disposed || !canFetchCart() || !eligible()) return;
@@ -108,11 +139,18 @@ export function genericAdapter(store: WebStoreId): Adapter & { subscribe(listene
 
   return {
     subscribe(listener) { listeners.add(listener); },
-    dispose() { disposed = true; lifecycle.abort(); listeners.clear(); },
+    dispose() { disposed = true; clearTimeout(savedCheck); clearTimeout(recipeCheck); lifecycle.abort(); listeners.clear(); },
     currentPath: eligible,
     selfReads,
     readingStartedAt: () => fetchedAt,
+    ...(catalog?.cartDrawer ? { openCart() {
+      if (location.hash !== new URL(catalog.cart).hash || visibleCartDrawer()) return true;
+      openCartDrawer();
+      return false;
+    } } : {}),
     cartPage: () => onCartPage() || !!visibleCartDrawer(),
+    sideCart: () => onCartPage() || visibleCartDrawer() || selfReads() ? null : sideCartContents(store),
+    inSideCart: target => !onCartPage() && inSideCart(target),
     read() {
       detect();
       const now = Date.now();
@@ -120,20 +158,36 @@ export function genericAdapter(store: WebStoreId): Adapter & { subscribe(listene
       if (canFetchCart() && now - lastFetch > freshness) void refetch();
       if (fetched) return fetched;
       const drawer = visibleCartDrawer();
+      if (!onCartPage()) savedMissingSince = 0;
       if (!onCartPage() && !drawer) return null;
       const evidence = cartPageEvidence(drawer);
       if (!evidence || evidence.pending) return null;
+      // A recipe's count is known to be lines. A count found on an unknown page may be lines or units.
+      const lineCount = recipe && !("json" in recipe) ? recipeCount(recipe) : null;
+      const complete = (reading: Reading) => lineCount === null ? matchesCartCount(reading, evidence.count)
+        : reading.kind === "snapshot" && reading.items.length === lineCount;
       // An explicit empty cart takes priority over recommendations and previously learned selectors.
-      if (evidence.empty) {
-        unsureSince = 0;
-        return { kind: "snapshot", items: [] };
+      if (evidence.empty && !lineCount) {
+        unsureSince = recipeFailingSince = 0;
+        return withSaved({ kind: "snapshot", items: [] });
       }
       if (recipe && !("json" in recipe)) {
         const reading = readDomRecipe(recipe, fallback());
         if (reading?.kind === "snapshot" && (reading.items.length || !evidence.explicit.length) &&
-            matchesCartCount(reading, evidence.count)) {
-          unsureSince = 0;
-          return reading;
+            complete(reading)) {
+          unsureSince = recipeFailingSince = 0;
+          return withSaved(reading);
+        }
+        // Stores can clear their lines for a moment while loading (AliExpress shows quantity 0 and no option). The
+        // heuristic would fill those gaps with guesses, so it takes over only once the recipe has kept failing.
+        if (!drawer) {
+          recipeFailingSince ||= Date.now();
+          const failing = document.readyState === "complete" ? Date.now() - recipeFailingSince : 0;
+          if (failing < recipeGrace) {
+            clearTimeout(recipeCheck);
+            recipeCheck = setTimeout(notify, recipeGrace - failing + 50);
+            return null;
+          }
         }
         // A recipe that stops matching is reported, so the server re-learns it after a few failures.
         if (document.readyState === "complete" && !unsureSince) {
@@ -143,7 +197,7 @@ export function genericAdapter(store: WebStoreId): Adapter & { subscribe(listene
       }
       const result = heuristicCart(fallback(), evidence);
       if (!drawer && result.rows.length && !result.confident && result.region && document.readyState === "complete") void learn(result.region, result.rows.length);
-      if (result.reading && (!drawer || result.confident) && matchesCartCount(result.reading, evidence.count)) {
+      if (result.reading && (!drawer || result.confident) && complete(result.reading)) {
         unsureSince = 0;
         return result.reading;
       }
@@ -155,10 +209,16 @@ export function genericAdapter(store: WebStoreId): Adapter & { subscribe(listene
       return null;
     },
     cartCount: () => cartBadgeCount(recipe?.badge),
-    cartConfirmed: () => addConfirmed() ? { cartKey: null } : false,
+    cartConfirmed() {
+      if (!confirmAdd || confirmAdd.until < Date.now()) return false;
+      if (!addConfirmed()) { confirmAdd.alreadyVisible = false; return false; }
+      if (confirmAdd.alreadyVisible) return false;
+      confirmAdd = undefined;
+      return { cartKey: null };
+    },
     watchClick(target) {
       const drawer = visibleCartDrawer();
-      const control = isAddControl(target, recipe?.addControl);
+      const control = isAddControl(target, recipe?.addControl, bareSelector);
       if (onCartPage() || drawer?.contains(target)) {
         followCartEdit();
         if (onCartPage() || !control) return true;
@@ -166,6 +226,7 @@ export function genericAdapter(store: WebStoreId): Adapter & { subscribe(listene
         followCartEdit();
       }
       if (!control) return false;
+      confirmAdd = { alreadyVisible: addConfirmed(), until: Date.now() + 10000 };
       return { cartKey: null, preview: previewFor(control, fallback()) };
     },
     cartLink() {

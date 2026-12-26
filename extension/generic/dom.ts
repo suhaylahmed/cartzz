@@ -152,6 +152,10 @@ export function quantityFrom(text: string | null | undefined) {
   return match && +match[1] > 0 && +match[1] <= 999 ? +match[1] : null;
 }
 
+const addLabel = /^(?:\+\s*)?(?:add\s+(?:item|(?:\d{1,3}\s+(?:items?\s+)?|["“«][^"”»]{1,200}["”»]\s+)?to\s+(?:my\s+|your\s+|the\s+)?(?:shopping\s+)?(?:cart|bag|basket|trolley))|move to (?:cart|bag|basket)|in den warenkorb|ajouter (?:(?:\d{1,3} articles?|["“«][^"”»]{1,200}["”»]) )?(?:au|dans le) panier|(?:añadir|agregar) al carrito|aggiungi al carrello|adicionar ao carrinho|в корзину|أضف إلى السلة|カートに入れる)(?![\p{L}\p{N}])/iu;
+/** Whether a control's label adds to the cart, including "Add 2 items to cart" and "Add “Mug” to cart". */
+export const isAddLabel = (label: string) => addLabel.test(label);
+
 export function absoluteUrl(value: string | null | undefined, base = globalThis.location?.href) {
   if (!value) return null;
   try { return new URL(value.startsWith("//") ? "https:" + value : value, base).href; } catch { return null; }

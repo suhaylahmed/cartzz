@@ -35,6 +35,35 @@ test("recovers the recorded Flipkart link after a text-only cart re-add", async 
   }
   assert.equal((await dashboard(user)).carts.find(cart => cart.store === "flipkart")?.items[0].url, url);
   assert.equal((await history(user, "flipkart")).entries[0].item.url, url);
+  assert.equal((await history(user, "all")).entries[0].item.url, url);
+});
+
+test("paginates all retailers together and retains pauses and account isolation", async () => {
+  const user = randomUUID();
+  const token = digest(user);
+  const pairing = await startPairing(digest(token), digest(code), "all-history");
+  await approvePairing(user, pairing.id, code);
+  const webStore = "web:aliexpress.com";
+  await setConsent(webStore, true, { token });
+  const db = await database();
+  const stores = ["myntra", "amazon-ca", webStore];
+  await db.query("insert into cartfolio.history(user_id, store, observed_at, change) " +
+    "select $1, ($2::text[])[1 + n % 3], now(), $3::jsonb from generate_series(0, 34) n order by n",
+  [user, stores, JSON.stringify({ kind: "added", item, previousQuantity: null })]);
+  await setConsent(webStore, false, { token });
+  await disconnect(user, false);
+
+  const page = await history(user, "all");
+  assert.equal(page.entries.length, 30);
+  assert.equal(page.next, page.entries.at(-1)?.id);
+  assert.deepEqual(page.entries.slice(0, 3).map(entry => entry.store), ["amazon-ca", "myntra", webStore]);
+  const tail = await history(user, "all", page.next!);
+  assert.equal(tail.entries.length, 5);
+  assert.equal(tail.next, null);
+  const ids = [...page.entries, ...tail.entries].map(entry => BigInt(entry.id));
+  assert(ids.every((id, index) => !index || ids[index - 1] > id));
+  assert.deepEqual((await history(user, "amazon")).entries.map(entry => entry.store), Array(12).fill("amazon-ca"));
+  assert.equal((await history(randomUUID(), "all")).entries.length, 0);
 });
 
 test("activates missing defaults for paired profiles and preserves intentional pauses", async () => {
@@ -111,4 +140,59 @@ test("keeps the last confirmed Myntra quantity and price until the next complete
   assert.equal(cart?.attention, true);
   assert.equal((await applyObservation(token, { ...frame, id: randomUUID(), sequence: 3, kind: "snapshot", items: [] })).status, "stale");
   assert.equal((await history(user, "myntra")).entries.length, 0);
+});
+
+test("adds a product page's delivery estimate to the matching cart line and keeps it", async () => {
+  const user = randomUUID();
+  const token = digest(user);
+  const pairing = await startPairing(digest(token), digest(code), "product-estimate");
+  await approvePairing(user, pairing.id, code);
+  const { revision } = await setConsent("web:walmart.ca", true, { token });
+  const day = (offset: number) => new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10);
+  const line: Item = { ...item, key: "6000200123456", variant: null, priceCurrency: "CAD", url: "https://www.walmart.ca/en/ip/lamp/6000200123456", delivery: null };
+  let sequence = 0;
+  const frame = () => ({ id: randomUUID(), store: "web:walmart.ca" as const, revision, sequence: ++sequence,
+    documentStartedAt: 1_000_000 + sequence, capturedAt: new Date().toISOString() });
+  const cart = async () => (await dashboard(user)).carts.find(cart => cart.store === "web:walmart.ca")!;
+  await applyObservation(token, { ...frame(), kind: "snapshot", items: [line] });
+  const before = await cart();
+  const products = (await deviceState(token)).carts.find(cart => cart.store === "web:walmart.ca")!.products;
+  assert.equal(products.length, 1);
+  const delivery = { from: day(5), to: day(9) };
+  assert.equal((await applyObservation(token, { ...frame(), kind: "delivery", product: products[0], delivery })).status, "applied");
+  assert.deepEqual((await cart()).items[0].delivery, delivery);
+  assert.equal((await cart()).syncedAt, before.syncedAt);
+  // The cart page itself prints no date, so its next reading must not erase the estimate.
+  await applyObservation(token, { ...frame(), kind: "snapshot", items: [line] });
+  assert.deepEqual((await cart()).items[0].delivery, delivery);
+  assert.equal((await applyObservation(token, { ...frame(), kind: "delivery", product: "#999999999", delivery })).status, "stale");
+  assert.equal((await history(user, "web:walmart.ca")).entries.length, 0);
+});
+
+test("preserves cart delivery dates and keeps product-page estimates on the selected variant", async () => {
+  const user = randomUUID();
+  const token = digest(user);
+  const pairing = await startPairing(digest(token), digest(code), "product-estimate-variants");
+  await approvePairing(user, pairing.id, code);
+  const store = "web:walmart.ca" as const;
+  const { revision } = await setConsent(store, true, { token });
+  const page = "https://www.walmart.ca/en/ip/shirt/6000200123456";
+  const cartDate = { from: "2027-01-15", to: "2027-01-16" };
+  const productDate = { from: "2027-01-12", to: "2027-01-13" };
+  const items = [
+    { ...item, key: "small", url: page + "?variant=small", variant: "Small", delivery: null },
+    { ...item, key: "medium", url: page + "?variant=medium", variant: "Medium", delivery: cartDate },
+    { ...item, key: "large", url: page, variant: "Large", delivery: null },
+  ];
+  let sequence = 0;
+  const frame = () => ({ id: randomUUID(), store, revision, sequence: ++sequence,
+    documentStartedAt: Date.now(), capturedAt: new Date().toISOString() });
+  await applyObservation(token, { ...frame(), kind: "snapshot", items });
+  const { products } = (await deviceState(token)).carts.find(cart => cart.store === store)!;
+  assert.deepEqual(products, ["#6000200123456?variant=small", "#6000200123456?variant=medium"]);
+  assert.equal((await applyObservation(token, { ...frame(), kind: "delivery", product: "#6000200123456", delivery: productDate })).status, "stale");
+  assert.equal((await applyObservation(token, { ...frame(), kind: "delivery", product: products[1], delivery: productDate })).status, "stale");
+  assert.equal((await applyObservation(token, { ...frame(), kind: "delivery", product: products[0], delivery: productDate })).status, "applied");
+  const cart = (await dashboard(user)).carts.find(cart => cart.store === store)!;
+  assert.deepEqual(cart.items.map(line => line.delivery), [productDate, cartDate, null]);
 });

@@ -1,5 +1,5 @@
 import {
-  cartContents, cartStore, type CartStore, cartUrl, isAmazonStore, isAthleticStore, isMarketplaceStore, isWebStore, type Item, itemSchema as item, observationSchema, productImageUrl, productUrl, storeIds, type Observation,
+  cartContents, cartStore, type CartStore, cartUrl, deliveryProductIdentity, usesAmazonCart, isAthleticStore, isMarketplaceStore, isWebStore, type Delivery, type Item, itemSchema as item, observationSchema, productIdentity, productImageUrl, productUrl, storeTimeZone, storeIds, type Observation,
   type StoreId
 } from "../lib/cart";
 import { catalogEntry, catalogStoreId, cleanStoreName, defaultWebStores, recipeSchema, regionalRetailers, retailerRegions, webDomain,
@@ -11,7 +11,9 @@ import {
 } from "./config";
 
 declare const __LOCAL_PILOT__: boolean;
-type StoreState = { store: CartStore; available: boolean; enabled: boolean; revision: number; baseline?: boolean; attention?: boolean };
+type StoreState = { store: CartStore; available: boolean; enabled: boolean; revision: number; baseline?: boolean; attention?: boolean;
+  /** Products in this store's cart, by `deliveryProductIdentity`. */
+  products?: string[] };
 type DeviceState = { carts: StoreState[]; defaultsPending?: boolean; webAvailable?: boolean };
 type Pairing = { id: string; code: string; token: string; expiresAt: string };
 type Saved = {
@@ -44,7 +46,7 @@ let registration: Promise<unknown> = Promise.resolve();
  */
 type RefreshRequest = {
   windowId: number; previousUnits: number | null; key: string | null; retries: number; minimumUnits?: number; confirmed?: boolean;
-  existingBag?: true; cartLink?: string;
+  existingBag?: true; cartLink?: string; confirmedTabId?: number;
 };
 type CartReader = { tabId: number; request: RefreshRequest; expires: number; target?: string; startedAt?: number };
 type ReaderState = {
@@ -140,7 +142,7 @@ function matchesReader(store: ReaderStore, url: string | undefined, reader: Cart
   if (!reader.target || storeFor(url) !== store) return false;
   const page = new URL(url);
   const target = new URL(reader.target);
-  return page.origin === target.origin && page.pathname === target.pathname;
+  return page.origin === target.origin && page.pathname === target.pathname && (!target.hash || page.hash === target.hash);
 }
 
 async function closeReader(store: ReaderStore, tabId: number, total?: number, retry = true) {
@@ -158,7 +160,7 @@ async function closeReader(store: ReaderStore, tabId: number, total?: number, re
   const { request } = reader;
   // A retailer can briefly return the previous cart after its add control completes.
   const state = readers[store];
-  if (retry && !state.request && request.retries && (total === undefined || (isAmazonStore(store)
+  if (retry && !state.request && request.retries && (total === undefined || (usesAmazonCart(store)
       ? request.minimumUnits === undefined && (request.previousUnits === null || total <= request.previousUnits)
       : request.minimumUnits === undefined || total < request.minimumUnits))) {
     state.request = { ...request, retries: request.retries - 1 };
@@ -237,7 +239,8 @@ async function openCartReader(store: ReaderStore) {
     await chrome.storage.session.set({ [store + "Reader"]: { tabId: id, request, target, startedAt, expires: startedAt + lifetime } satisfies CartReader });
     setTimeout(() => void closeReader(store, id).catch(() => {}), lifetime);
     // The reader is recorded before the cart loads, so its first read already counts.
-    await chrome.tabs.update(id, { url: target }).catch(() => closeReader(store, id));
+    // A browser short of memory unloads hidden tabs, and nothing would ever be read from this one.
+    await chrome.tabs.update(id, { url: target, autoDiscardable: false }).catch(() => closeReader(store, id));
     void scanCartReader(store, id).catch(() => {});
   } finally { state.opening = false; }
 }
@@ -258,7 +261,7 @@ async function readerCartUrl(store: ReaderStore) {
     const target = new URL(recipe.cartUrl, "https://" + (catalog?.hosts[0] ?? "www." + domain));
     if (storeFor(target.href) === store) return target.origin + target.pathname;
   }
-  return catalog && !catalog.needsLocation ? catalog.cart : null;
+  return catalog?.cart ?? null;
 }
 
 const recipeFreshness = 6 * 3600_000;
@@ -311,11 +314,11 @@ function observedCartLink(store: WebStoreId, value: unknown) {
   if (!webCartPage(store, candidate) || /(?:^|\/)(?:add|update|edit|delete|remove|clear|empty)(?:\/|$)/i.test(candidate.pathname)) return undefined;
   // A configured hash cart has already matched webCartPage. Other fragments are unnecessary.
   const cart = catalogEntry(store)?.cart;
-  const hash = cart && new URL(cart).hash ? candidate.hash : "";
+  const hash = cart && new URL(cart).hash === candidate.hash ? candidate.hash : "";
   return candidate.origin + candidate.pathname + hash;
 }
 
-async function requestCartRefresh({ previousUnits, key, minimumUnits, confirmed, preview, noReader, cartLink }: Record<string, unknown>,
+async function requestCartRefresh({ previousUnits, key, minimumUnits, confirmed, preview, noReader, cartLink, edited }: Record<string, unknown>,
   sender: chrome.runtime.MessageSender) {
   if (demo || !sender.url || cartReaderStore(sender.url) || !sender.tab || sender.frameId !== 0) return { ok: false };
   const store = storeFor(sender.url);
@@ -326,6 +329,14 @@ async function requestCartRefresh({ previousUnits, key, minimumUnits, confirmed,
   // A confirmation counts only for an add this tab just made, for example when the shopper reloads a
   // retailer's post-add page later.
   if (confirmed === true && !intended) return { ok: false };
+  const link = isWebStore(store) ? observedCartLink(store, cartLink) : undefined;
+  // An edit in a store's side cart can also be a removal, so the next reading is accepted whatever it shows. An add
+  // that is still being checked keeps its own rules.
+  if (edited === true) {
+    readers[store].request ??= { windowId: sender.tab.windowId, key: null, previousUnits: null, retries: 2, existingBag: true, cartLink: link };
+    scheduleCartRefresh(store, confirmedDelay);
+    return { ok: true };
+  }
   const item = typeof key === "string" && /^[a-z0-9._:-]{1,180}$/i.test(key) ? key : null;
   const minimum = store !== "myntra" && typeof minimumUnits === "number" && Number.isInteger(minimumUnits)
     && minimumUnits > 0 && minimumUnits <= 999 ? minimumUnits : undefined;
@@ -341,9 +352,10 @@ async function requestCartRefresh({ previousUnits, key, minimumUnits, confirmed,
     retries: store === "myntra" ? 1 : 2,
     minimumUnits: minimum ?? pending?.minimumUnits,
     confirmed: acknowledged || pending?.confirmed,
-    cartLink: (isWebStore(store) ? observedCartLink(store, cartLink) : undefined) ?? pending?.cartLink,
+    cartLink: link ?? pending?.cartLink,
+    confirmedTabId: acknowledged ? sender.tab.id : pending?.confirmedTabId,
   };
-  if (sender.tab.id !== undefined) rememberPreview(store, sender.tab.id, preview);
+  if (sender.tab.id !== undefined && !acknowledged) rememberPreview(store, sender.tab.id, preview);
   if (acknowledged) announceAdd(store, sender.tab.id);
   // A web store whose cart the page itself can fetch (a platform cart API) needs no background tab.
   if (noReader === true && isWebStore(store)) { readers[store].request = undefined; return { ok: true }; }
@@ -360,7 +372,7 @@ function rememberPreview(store: ReaderStore, tabId: number, value: unknown) {
   const now = Date.now();
   for (const [id, entry] of previews) if (entry.expires <= now) previews.delete(id);
   const parsed = previewItem.safeParse(value);
-  if (!parsed.success) return;
+  if (!parsed.success) { previews.delete(tabId); return; }
   const { key, name, pricePaise, priceCurrency, url, imageUrl } = parsed.data;
   previews.set(tabId, { store, expires: now + intentWindow, item: {
     key, name, pricePaise, priceCurrency, quantity: 1, variant: null, delivery: null,
@@ -374,6 +386,78 @@ function announceAdd(store: ReaderStore, tabId: number | undefined) {
   const fresh = preview?.store === store && preview.expires > Date.now() && !preview.announced;
   if (fresh) preview.announced = true;
   void signalDashboards({ kind: "adding", store, item: fresh ? preview.item : null });
+}
+
+type SeenEstimate = Delivery & { sent?: boolean };
+const estimatesKey = "productEstimates";
+let estimateWrites: Promise<unknown> = Promise.resolve();
+/** Delivery dates seen on product pages, kept only for this browser session and never uploaded unless the product is in a cart. */
+async function seenEstimates() {
+  const values = await chrome.storage.session.get(estimatesKey).catch(() => ({} as Record<string, unknown>));
+  return (values[estimatesKey] ?? {}) as Record<string, SeenEstimate>;
+}
+
+function changeEstimates(change: (seen: Record<string, SeenEstimate>) => void) {
+  const task = estimateWrites.catch(() => {}).then(async () => {
+    const seen = await seenEstimates();
+    change(seen);
+    // The newest entries are last.
+    await chrome.storage.session.set({ [estimatesKey]: Object.fromEntries(Object.entries(seen).slice(-300)) });
+  });
+  estimateWrites = task;
+  return task;
+}
+
+const storeDay = (store: CartStore) => new Intl.DateTimeFormat("en-CA", { timeZone: storeTimeZone(store), year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+
+/** Remembers a product page's delivery date, and adds it to the cart straight away when the product is already there. */
+async function receiveEstimate(message: Record<string, unknown>, sender: chrome.runtime.MessageSender) {
+  const store = sender.url && storeFor(sender.url);
+  if (!store || demo || sender.frameId !== 0 || sender.tab?.id === undefined || sender.tab.incognito || !await canRun(store)) return { ok: false };
+  const product = typeof message.url === "string" ? deliveryProductIdentity(message.url, store) : null;
+  const parsed = item.shape.delivery.safeParse(message.delivery);
+  if (!product || !parsed.success || !parsed.data || parsed.data.to < storeDay(store)) return { ok: false };
+  const delivery = parsed.data;
+  const key = store + "|" + product;
+  const saved = await read();
+  const config = saved.stores.find(entry => entry.store === store);
+  if (!saved.token || !config?.enabled || !config.available || saved.pause.includes(store)) return { ok: false };
+  const known = (await seenEstimates())[key];
+  const unchanged = known?.from === delivery.from && known.to === delivery.to;
+  if (!unchanged) await changeEstimates(seen => { delete seen[key]; seen[key] = delivery; });
+  if (unchanged && known.sent) return { ok: true };
+  const queued = await write(state => {
+    const config = state.stores.find(entry => entry.store === store);
+    if (!state.token || !config?.enabled || !config.available || state.pause.includes(store) || state.queue.length >= 25 ||
+        !config.products?.includes(product)) return false;
+    const now = Date.now();
+    const observation = observationSchema.safeParse({ kind: "delivery", product, delivery, id: crypto.randomUUID(), store,
+      sequence: state.sequence + 1, revision: config.revision, documentStartedAt: now, capturedAt: new Date(now).toISOString() });
+    if (!observation.success) return false;
+    state.sequence++;
+    state.queue.push(observation.data);
+    return true;
+  });
+  if (queued) {
+    await changeEstimates(seen => { if (seen[key]) seen[key].sent = true; });
+    void sync(false);
+  }
+  return { ok: true };
+}
+
+/** Gives cart lines without a date the one seen on their product page. A date the cart prints is left alone. */
+function addEstimates(observation: Observation, seen: Record<string, SeenEstimate>) {
+  const today = storeDay(observation.store);
+  const lines = observation.kind === "snapshot" ? [...observation.items, ...observation.saved ?? []]
+    : "item" in observation && observation.kind !== "wishlist" ? [observation.item] : [];
+  const products = lines.map(line => deliveryProductIdentity(line.url, observation.store, line.variant));
+  for (const [index, line] of lines.entries()) {
+    const product = products[index];
+    if (line.delivery || !product || products.indexOf(product) !== products.lastIndexOf(product)) continue;
+    const estimate = seen[observation.store + "|" + product];
+    if (estimate && estimate.to >= today) line.delivery = { from: estimate.from, to: estimate.to };
+  }
+  return products.filter(product => product !== null);
 }
 
 async function read(): Promise<Saved> {
@@ -507,6 +591,7 @@ async function revoke(token: string) {
     state.stores = []; state.queue = []; state.pause = []; state.sequence = 0; state.checkedAt = 0;
     state.notice = "Chrome was disconnected. Pair again to resume.";
   });
+  await chrome.storage.session.remove(estimatesKey).catch(() => {});
   await syncScripts();
 }
 
@@ -563,7 +648,9 @@ async function runSync(requestedFull: boolean) {
         state.token = token;
         state.webAvailable = webAvailable;
         state.checkedAt = Date.now();
-        state.stores = carts;
+        // A cart still waiting to upload is newer than the server's list of its products.
+        const waiting = new Map(state.stores.filter(entry => state.queue.some(queued => queued.store === entry.store)).map(entry => [entry.store, entry.products]));
+        state.stores = carts.map(cart => waiting.has(cart.store) ? { ...cart, products: waiting.get(cart.store) } : cart);
         state.queue = state.queue.filter(entry =>
           carts.some(cart => cart.enabled && cart.available && cart.store === entry.store && cart.revision === entry.revision));
         delete state.notice;
@@ -818,7 +905,10 @@ async function receiveReading(message: Record<string, unknown>, sender: chrome.r
   let rejected = "";
   let settledShort = false;
   const compareContents = store === "nykaa" || isAthleticStore(store) || isMarketplaceStore(store) || isWebStore(store);
+  const amazon = usesAmazonCart(store);
   const lastCart = store === "flipkart" || compareContents ? await lastStoreCart(store) : undefined;
+  await estimateWrites.catch(() => {});
+  const estimates = await seenEstimates();
   const ok = await write(state => {
     const config = state.stores.find(item => item.store === store);
     if (!state.token || !config?.enabled || !config.available || state.pause.includes(store)
@@ -848,7 +938,7 @@ async function receiveReading(message: Record<string, unknown>, sender: chrome.r
         if (links.size === 1) line.url = links.values().next().value ?? null;
       }
     }
-    if (owned && readerStore && isAmazonStore(readerStore) && !reader.request.existingBag && observation.data.kind === "snapshot") {
+    if (owned && amazon && !reader.request.existingBag && observation.data.kind === "snapshot") {
       const { items } = observation.data;
       const total = items.reduce((units, item) => units + item.quantity, 0);
       const { key, minimumUnits, previousUnits, retries } = reader.request;
@@ -862,7 +952,7 @@ async function receiveReading(message: Record<string, unknown>, sender: chrome.r
     if ((owned || (sampled && !tab.active && !intended)) && (store === "culture-circle" || isMarketplaceStore(store) || isWebStore(store))
         && observation.data.kind === "snapshot" && !observation.data.items.length
         && !partialSettled(tabId, "[]")) return false;
-    if (owned && readerStore && !isAmazonStore(readerStore) && !reader.request.existingBag && observation.data.kind === "snapshot") {
+    if (owned && readerStore && !amazon && !reader.request.existingBag && observation.data.kind === "snapshot") {
       const { items } = observation.data;
       const expected = reader.request.key;
       const retrying = readerStore === "myntra" || reader.request.retries > 0;
@@ -888,6 +978,17 @@ async function receiveReading(message: Record<string, unknown>, sender: chrome.r
         return false;
       }
     }
+    if (observation.data.kind === "snapshot" && isWebStore(store) && !amazon && !config.baseline) {
+      const source = owned ? reader.request.confirmedTabId : tabId;
+      const preview = source === undefined ? undefined : previews.get(source);
+      const product = preview?.store === store && preview.announced && preview.expires > Date.now()
+        ? productIdentity(preview.item.url, store) : null;
+      const matching = product ? observation.data.items.filter(item => productIdentity(item.url, store) === product) : [];
+      observation.data.confirmedAddedKey = matching.length === 1 ? matching[0].key : undefined;
+    }
+    const products = addEstimates(observation.data, estimates);
+    if (observation.data.kind === "snapshot") config.products = [...new Set(products)];
+    else if (products.length) config.products = [...new Set([...config.products ?? [], ...products])];
     state.sequence++;
     state.queue.push(observation.data);
     return observation.data;
@@ -912,7 +1013,7 @@ async function receiveReading(message: Record<string, unknown>, sender: chrome.r
         retry);
     }
   }
-  if (retryReader && readerStore && (readerStore === "myntra" || isAmazonStore(readerStore) || !rejected || partialSettled(tabId, rejected))) {
+  if (retryReader && readerStore && (readerStore === "myntra" || amazon || !rejected || partialSettled(tabId, rejected))) {
     await closeReader(readerStore, tabId);
   }
   return { ok: !!ok };
@@ -1010,6 +1111,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       ok: !!state.token && !state.pause.includes(readerStore) && state.stores.some(entry => entry.store === readerStore && entry.enabled && entry.available) && await canRun(readerStore)
     }))
     : message.type === "cart-refresh" ? requestCartRefresh(message, sender)
+    : message.type === "product-estimate" ? receiveEstimate(message, sender)
     : message.type === "cart-intent" ? Promise.resolve(recordIntent(sender))
     : message.type === "web-recipe" ? recipeFor(sender, message.refresh === true)
     : message.type === "learn-recipe" ? learnRecipe(message, sender)

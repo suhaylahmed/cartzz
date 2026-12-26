@@ -8,7 +8,7 @@ import { AnimatedMoney, AnimatedNumber } from "@/components/ui/number-flow";
 import { deliveryLabel } from "@/lib/delivery";
 import { ProductThumbnail, StoreMark } from "./cart-workspace";
 
-const indiaDay = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit", timeZone: "Asia/Kolkata" });
+const localDay = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" });
 const indiaHour = new Intl.DateTimeFormat("en-IN", { hour: "numeric", hourCycle: "h23", timeZone: "Asia/Kolkata" });
 
 function addDays(day: string, days: number) {
@@ -30,7 +30,7 @@ function whenLabel(item: Item, today: string) {
 
 export function Overview({ carts, onStore }: { carts: Cart[]; onStore: (store: CartStore) => void }) {
   const [activePanel, setActivePanel] = useState<"arriving" | "value">("arriving");
-  const today = indiaDay.format(new Date());
+  const today = localDay.format(new Date());
   const upcoming = carts.flatMap(cart => cart.items
     .filter(item => item.delivery && item.delivery.to >= today)
     .map(item => ({ store: cart.store, item })))
@@ -69,7 +69,7 @@ export function Overview({ carts, onStore }: { carts: Cart[]; onStore: (store: C
               <span className={"arrival-date" + (soon ? " soon" : "")}><CalendarDays size={13} aria-hidden="true" />{label}</span>
             </li>;
           })}
-        </ul> : <p className="panel-empty">No delivery estimates yet. Dates appear when a retailer shows them in your cart.</p>}
+        </ul> : <p className="panel-empty">No delivery estimates yet. Dates appear when a retailer shows them in your cart or on the product page.</p>}
       </section>
       <section id="overview-value" className="panel" aria-labelledby="value-title">
         <header className="panel-head"><h3 id="value-title"><IndianRupee size={17} aria-hidden="true" />Cart value by store</h3></header>

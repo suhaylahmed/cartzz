@@ -1,14 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, ArrowUpRight, CalendarDays, Check, ChevronRight, CircleAlert, History as HistoryIcon,
-  Bookmark, LayoutGrid, Link2, Minus, Monitor, Plus, Settings, ShoppingBag, Trash2, UserRound, X } from "lucide-react";
-import { type Cart, type History, type Item, flipkartProductSearch, groupCarts, priceCurrency as currencySchema, productImageUrl, productUrl, retailerName, retailerProductUrl, storeBrand, storeIds, isWebStore, type CartStore } from "@/lib/cart";
-import { deliveryLabel } from "@/lib/delivery";
+import { ArrowLeft, ArrowRight, ArrowUpRight, Check, ChevronRight, CircleAlert, History as HistoryIcon,
+  Bookmark, LayoutGrid, Link2, Monitor, Settings, Trash2, UserRound, X } from "lucide-react";
+import { type Cart, type HistoryPage, type HistoryScope, type Item, groupCarts, priceCurrency as currencySchema, productImageUrl, productUrl, retailerName, storeBrand, storeIds, isWebStore, type CartStore } from "@/lib/cart";
 import { AnimatedNumber } from "@/components/ui/number-flow";
 import { TextShimmer } from "./agent-status";
 import { Brand, BrandGlyph } from "./brand";
-import { CartWorkspace, ProductThumbnail, StoreMark, timestamp } from "./cart-workspace";
+import { CartWorkspace, StoreMark, timestamp } from "./cart-workspace";
+import { CartHistory } from "./cart-history";
 import { AdminLogin } from "./admin-login";
 import { GoogleButton } from "./google-button";
 import { worldStores } from "./showcase";
@@ -18,17 +18,8 @@ import type { SavedList } from "@/lib/saved";
 import { SavedListView } from "./saved-lists";
 
 type DashboardData = { carts: Cart[]; saved: SavedList[]; device: { pairedAt: string } | null; email: string | null; demo: boolean };
-type HistoryPage = { entries: History[]; next: string | null };
 type View = "carts" | "history" | "settings" | "saved";
 type Confirmation = "disconnect" | "delete";
-const historyDay = new Intl.DateTimeFormat("en-IN", { dateStyle: "full", timeZone: "Asia/Kolkata" });
-const historyTime = new Intl.DateTimeFormat("en-IN", { timeStyle: "short", timeZone: "Asia/Kolkata" });
-const eventType = {
-  added: { label: "Added", Icon: Plus },
-  removed: { label: "Removed", Icon: Minus },
-  quantity: { label: "Quantity changed", Icon: ShoppingBag }
-};
-
 class RequestError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
@@ -96,50 +87,10 @@ function WelcomePreview({ pairing }: { pairing: boolean }) {
   </section>;
 }
 
-function HistoryTimeline({ history, failed, carts }: { history: HistoryPage | null; failed: boolean; carts: Cart[] }) {
-  if (!history) return <p className="empty-state compact" role="status">{failed ? "History unavailable." : "Loading history…"}</p>;
-  if (!history.entries.length) return <div className="empty-state cart-empty">
-    <HistoryIcon size={32} strokeWidth={1.5} /><h2>No cart changes yet</h2>
-    <p>Additions, removals, and quantity changes appear here as Cartzz observes them.</p>
-  </div>;
-  const days = new Map<string, History[]>();
-  const knownLinks = new Map<string, string>();
-  for (const cart of carts) {
-    for (const item of cart.items) {
-      const url = retailerProductUrl(item, cart.store);
-      if (url) knownLinks.set(cart.store + ":" + item.key, url);
-    }
-  }
-  for (const entry of history.entries) {
-    const key = entry.store + ":" + entry.item.key;
-    const url = retailerProductUrl(entry.item, entry.store);
-    if (url && !knownLinks.has(key)) knownLinks.set(key, url);
-    const day = historyDay.format(new Date(entry.observedAt));
-    const entries = days.get(day);
-    if (entries) entries.push(entry);
-    else days.set(day, [entry]);
-  }
-  return <div className="timeline">{Array.from(days, ([day, entries]) => <section key={day}>
-    <h2><CalendarDays size={17} />{day}</h2>
-    <ol className="events">{entries.map(entry => {
-      const { label, Icon } = eventType[entry.kind];
-      const href = retailerProductUrl(entry.item, entry.store) ?? knownLinks.get(entry.store + ":" + entry.item.key);
-      const search = !href && entry.store === "flipkart" ? flipkartProductSearch(entry.item.name) : undefined;
-      return <li key={entry.id}>
-        <span className={"event-icon " + entry.kind}><Icon size={17} /></span>
-        {entry.item.imageUrl && <ProductThumbnail item={entry.item} />}
-        <div className="event-copy"><strong>{href || search
-          ? <a className="retailer-product-link" href={href ?? search} target="_blank" rel="noreferrer"
-              title={search ? "Search Flipkart for " + entry.item.name : entry.item.name}>{entry.item.name}</a>
-          : entry.item.name}</strong>
-          <p>{label} · {entry.kind === "quantity" ? entry.previousQuantity + " to " + entry.item.quantity : "Qty " + entry.item.quantity}
-            {entry.item.variant && " · " + entry.item.variant}</p>
-          {entry.item.delivery && <p>Expected {deliveryLabel(entry.item.delivery)}</p>}
-        </div>
-        <time dateTime={entry.observedAt}>{historyTime.format(new Date(entry.observedAt))} IST</time>
-      </li>;
-    })}</ol>
-  </section>)}</div>;
+function loadHistory(scope: HistoryScope, before?: string) {
+  const query = new URLSearchParams({ store: scope });
+  if (before) query.set("before", before);
+  return api<HistoryPage>("history?" + query);
 }
 
 export default function Dashboard({ pairId }: { pairId?: string }) {
@@ -148,8 +99,7 @@ export default function Dashboard({ pairId }: { pairId?: string }) {
   const [selectedStore, setFilter] = useState<CartStore | "all">("all");
   const [allCartsVisit, setAllCartsVisit] = useState(0);
   const [view, setView] = useState<View>("carts");
-  const [historySelection, setHistoryStore] = useState<CartStore | null>(null);
-  const [history, setHistory] = useState<HistoryPage | null>(null);
+  const [historyStore, setHistoryStore] = useState<HistoryScope>("all");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
   const [offline, setOffline] = useState(false);
@@ -161,8 +111,6 @@ export default function Dashboard({ pairId }: { pairId?: string }) {
   const carts = useRef<Cart[]>([]);
   carts.current = data?.carts ?? [];
   const main = useRef<HTMLElement>(null);
-  const historyStore = storeBrand(historySelection ?? data?.carts.find(cart => cart.enabled || cart.items.length)?.store
-    ?? data?.carts.find(cart => cart.available)?.store ?? "amazon");
 
   const loading = useRef<Promise<void> | null>(null);
   const reloadAfter = useRef(false);
@@ -275,27 +223,6 @@ export default function Dashboard({ pairId }: { pairId?: string }) {
     }
   }, [data, selectedStore]);
 
-  const historyKey = view === "history" ? historyStore : null;
-  const historySyncedAt = historyKey ? data?.carts.filter(cart => storeBrand(cart.store) === historyKey)
-    .map(cart => cart.syncedAt ?? "").join("|") : null;
-  useEffect(() => { setHistory(null); }, [historyKey]);
-  useEffect(() => {
-    if (!historyKey) return;
-    let stale = false;
-    api<HistoryPage>("history?store=" + historyKey).then(page => {
-      if (stale) return;
-      setHistory(current => {
-        if (!current) return page;
-        // Keep any earlier pages already loaded and add only the newer changes on top.
-        const newest = current.entries[0] ? BigInt(current.entries[0].id) : 0n;
-        const newer = page.entries.filter(entry => BigInt(entry.id) > newest);
-        if (current.entries.length && newer.length === page.entries.length && page.next) return page;
-        return newer.length ? { entries: [...newer, ...current.entries], next: current.next } : current;
-      });
-    }).catch(error => { if (!stale) setProblem(error.message); });
-    return () => { stale = true; };
-  }, [historyKey, historySyncedAt]);
-
   async function act<Task>(work: () => Promise<Task>) {
     setProblem("");
     setBusy(true);
@@ -314,7 +241,7 @@ export default function Dashboard({ pairId }: { pairId?: string }) {
   }
 
   function showHistory(store: CartStore) {
-    setHistoryStore(store);
+    setHistoryStore(storeBrand(store));
     changeView("history");
   }
 
@@ -401,7 +328,7 @@ export default function Dashboard({ pairId }: { pairId?: string }) {
 
   return <>
     <a href="#main" className="skip">Skip to content</a>
-    <div className="workspace app-shell" data-cart-theme={view === "carts" ? filter : undefined}>
+    <div className="workspace app-shell" data-view={view} data-cart-theme={view === "carts" ? filter : undefined}>
       <aside className="sidebar">
         <div className="sidebar-brand"><Brand /></div>
         <p className="sidebar-label">Workspace</p>
@@ -409,7 +336,7 @@ export default function Dashboard({ pairId }: { pairId?: string }) {
           <button className="nav-entry" aria-current={view === "carts" && filter === "all" ? "page" : undefined}
             onClick={() => { changeView("carts"); setFilter("all"); setAllCartsVisit(visit => visit + 1); }}><LayoutGrid size={18} />All carts</button>
           <button className="nav-entry" aria-current={view === "history" ? "page" : undefined}
-            onClick={() => changeView("history")}><HistoryIcon size={18} />History</button>
+            onClick={() => { setHistoryStore("all"); changeView("history"); }}><HistoryIcon size={18} />History</button>
           <button className="nav-entry" aria-current={view === "settings" ? "page" : undefined}
             onClick={() => changeView("settings")}><Settings size={18} />Settings</button>
         </nav>
@@ -463,20 +390,8 @@ export default function Dashboard({ pairId }: { pairId?: string }) {
               .map(cart => api("stores/pause", { store: cart.store })));
             await refresh();
           })} />}
-        {view === "history" && <>
-          <header className="page-title"><h1>Cart history</h1><p>Observed additions, removals, and quantity changes.</p></header>
-          <nav className="history-stores" aria-label="History by retailer">
-            {brands.map(({ store }) => <button className="history-store" key={store} aria-pressed={store === historyStore}
-              onClick={() => { setProblem(""); setHistoryStore(store); }}><StoreMark store={store} />{retailerName(store)}</button>)}
-          </nav>
-          <section aria-label={retailerName(historyStore) + " observed changes"}>
-            <HistoryTimeline history={history} failed={Boolean(problem)} carts={data.carts} />
-            {history?.next && <button className="button outline more" disabled={busy} onClick={() => void act(async () => {
-              const next = await api<HistoryPage>("history?store=" + historyStore + "&before=" + history.next);
-              setHistory(current => current === history ? { entries: [...current.entries, ...next.entries], next: next.next } : current);
-            })}>{busy ? "Loading…" : "Load earlier changes"}</button>}
-          </section>
-        </>}
+        {view === "history" && <CartHistory scope={historyStore} carts={data.carts} paired={Boolean(data.device)}
+          loadHistory={loadHistory} onScope={setHistoryStore} onConnect={() => changeView("settings")} />}
         {view === "saved" && (savedList ? <SavedListView key={savedList.id} list={savedList} busy={busy}
           onRemove={itemId => void act(async () => { await api("saved/remove", { itemId }); await refresh(); })}
           onDelete={() => void act(async () => {

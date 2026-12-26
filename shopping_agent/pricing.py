@@ -24,13 +24,24 @@ def stated_dollars(text):
     return found | {code or DOLLAR_NAMES[name] for code, name in PRICED_IN.findall(text.upper())}
 RUB_PRICE = re.compile(r"(?<![\d.,])(\d{1,3}(?:[ \u00a0\u202f]\d{3})+|\d+)(?:,(\d{1,2}))?\s*(?:₽|RUB\b|руб\.)", re.I)
 DOLLAR_PRICE = re.compile(r"(?<![\w$])\$\s*(\d[\d,]*(?:\.\d{1,2})?)(?![\d.])")
-MONEY_NUMBER = r"(\d+(?:[., ]\d{3})*(?:[.,]\d{1,2})?)(?![\d.,])"
 MARKET_MARKERS = {"USD": r"\b(?:US\s*\$|USD\b\s*\$?)", "CAD": r"\b(?:CA\s*\$|CAD\b\s*\$?|CDN\s*\$|C\$)",
-                  "GBP": r"(?:£|\bGBP\b)", "EUR": r"(?:€|\bEUR\b)", "AED": r"\bAED\b"}
+                  "GBP": r"(?:£|\bGBP\b)", "EUR": r"(?:€|\bEUR\b)", "AUD": r"\b(?:AUD\b\s*\$?|AU\s*\$)",
+                  "BRL": r"\b(?:BRL\b|R\$)", "JPY": r"(?:\bJPY\b|円)", "KRW": r"(?:₩|\bKRW\b)", "VND": r"(?:₫|\bVND\b)"}
 
-def minor_units(value):
+def minor_digits(currency):
+    """Keep in step with the dashboard's Intl currency formatting."""
+    if currency in {"JPY", "KRW", "VND", "CLP"}:
+        return 0
+    return 3 if currency in {"KWD", "BHD", "OMR"} else 2
+
+
+def minor_factor(currency):
+    return 10 ** minor_digits(currency)
+
+
+def minor_units(value, currency="INR"):
     try:
-        amount = Decimal(str(value)) * 100
+        amount = Decimal(str(value)) * minor_factor(currency)
         if amount.is_finite() and 0 < amount <= 1_000_000_000 and amount == amount.to_integral_value():
             return int(amount)
     except (InvalidOperation, ValueError):
@@ -47,15 +58,20 @@ def visible_market_prices(text, currency, bare_dollars=False):
                 for whole, cents in RUB_PRICE.findall(text)} - {None}
     if bare_dollars:
         return {minor_units(amount.replace(",", "")) for amount in DOLLAR_PRICE.findall(text)} - {None}
-    marker = MARKET_MARKERS.get(currency)
-    if not marker:
+    if not re.fullmatch(r"[A-Z]{3}", currency):
         return set()
-    amounts = re.findall(marker + r"\s*" + MONEY_NUMBER, text, re.I) + re.findall(MONEY_NUMBER + r"\s*" + marker, text, re.I)
+    marker = MARKET_MARKERS.get(currency, rf"\b{currency}\b")
+    digits = minor_digits(currency)
+    number = r"(\d+(?:[., \u00a0\u202f]\d{3})*(?:[.,]\d{1,3})?)(?!\d|[.,]\d)"
+    amounts = re.findall(marker + r"\s*" + number, text, re.I) + re.findall(r"(?<![\d.,])" + number + r"\s*" + marker, text, re.I)
     values = []
     for amount in amounts:
-        cents = re.search(r"[.,](\d{1,2})$", amount)
+        # Three digits after a lone separator in a three-decimal currency can be a fraction.
+        cents = re.search(r"[.,](\d{1,3})$", amount)
+        if cents and len(cents[1]) == 3 and (digits < 3 or cents[0][0] in amount[:cents.start()]):
+            cents = None
         whole = amount[:cents.start()] if cents else amount
-        values.append(minor_units(re.sub(r"[., ]", "", whole) + ("." + cents[1] if cents else "")))
+        values.append(minor_units(re.sub(r"[.,\s]", "", whole) + ("." + cents[1] if cents else ""), currency))
     return set(values) - {None}
 
 
@@ -100,7 +116,7 @@ def select_price(evidence, named, row, currency, url):
     """Return amount, matching offers, uncertainty and rejection reason."""
     offers = evidence["ld_offers"]
     meta = evidence["sent"]["meta"]
-    requested = minor_units(row.get("price_inr"))
+    requested = minor_units(row.get("price_inr"), currency)
     bad = (None, [], False, f"No confirmed {currency} price in the product listing")
     if not requested:
         return bad
@@ -131,7 +147,7 @@ def select_price(evidence, named, row, currency, url):
                 return None, [], False, f"Different {field}: {actual}"
     amounts = {o["amount"] for o in candidates}
     if not offers and meta.get("product:price:currency", "").upper() == currency:
-        meta_amount = minor_units(meta.get("product:price:amount"))
+        meta_amount = minor_units(meta.get("product:price:amount"), currency)
         if meta_amount:
             amounts.add(meta_amount)
     quote = " ".join(str(row.get("price_text") or "").split()).casefold()
@@ -174,7 +190,7 @@ def verified_shipping(row, evidence, price, currency, url, classified):
         if row.get("shipping_inr") == 0:
             return text, 0
         return None, None
-    charge = minor_units(row.get("shipping_inr"))
+    charge = minor_units(row.get("shipping_inr"), currency)
     if amount_in(charge, text, currency, url) and not re.search(r"orders? (above|over)|minimum", text, re.I):
         return text, charge
     return None, None
@@ -191,4 +207,4 @@ def direct_row(evidence, target, currency, mode):
             normalize(evidence["heading"]) != normalize(target))):
         return None
     return {"is_listing": True, "same_model": True, "condition": offer["condition"],
-            "stock": offer["stock"], "price_inr": Decimal(offer["amount"]) / 100}
+            "stock": offer["stock"], "price_inr": Decimal(offer["amount"]) / minor_factor(currency)}

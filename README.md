@@ -18,7 +18,13 @@ A lower price can mean a different size, a refurbished item, or a delivery fee t
 
 The extension reads enabled carts from the shopper’s browser. Cartzz leaves ordering and payment with the retailer.
 
-### Try the comparison locally
+### Guided judge walkthrough
+
+Open `/try` on the deployed dashboard. Four sample carts show products from Best Buy, Walmart, Amazon and IKEA in the Canadian market. The boxed notes explain where the item came from, how to start a check, and how to read the results. Start with the Sony WH-1000XM5 or Logitech M185 for an exact match. The IKEA lamp is a starting point for similar products.
+
+Each comparison uses current retailer listings when the page can be read. Opening a card shows the modes. Selecting one starts the check. The sample page uses the deployed comparison service with server-side quotas and curated product IDs.
+
+### Try the comparison UI locally
 
 With Node.js 24 or newer, run these commands from a fresh checkout. The browser walkthrough uses sample offers and needs no retailer login or model API key.
 
@@ -31,9 +37,14 @@ npm run test:deals-ui -- test-results/forgehacks
 
 Open `test-results/forgehacks/deals-panel.png` to see the sample outcome. A ₹76,499 offer costs ₹77,498 with delivery, so a ₹76,999 offer with free delivery ranks first. The walkthrough also checks that an unusually low listing does not win the recommendation. Run `npm run demo` to open an empty local dashboard, then follow [the Chrome setup](#test-a-retailer-in-your-chrome-profile) to try cart capture.
 
-### Changes since the pre-event baseline
+### Built during ForgeHacks
 
-Cartzz builds on an existing cart dashboard, extension, and early comparison agent from [December 11, 2026](https://github.com/suhaylahmed/cartzz/commit/7cca8c6341c10e40ddf17328feda676ca0ef3755). This submission snapshot expands the three comparison modes and the checks for product identity, variant, stock, condition, and delivery. It also includes a reproducible 192-case synthetic benchmark, broader storefront coverage, and a Railway deployment setup. These changes describe the difference between the two snapshots. The submission’s event-work disclosure should identify which of them landed during ForgeHacks.
+Cartzz builds on an existing cart dashboard, extension, and early comparison agent. [Pre-event baseline, December 11, 2026](https://github.com/suhaylahmed/cartzz/commit/7cca8c6341c10e40ddf17328feda676ca0ef3755)
+
+- Added the guided guest comparison at `/try`, including real sample products and live price checks without browser setup.
+- Added a price breakdown to the result summary so shoppers can see the item cost and stated delivery charge used in the recommendation.
+- Expanded comparison to saved-for-later items and more storefront currencies, added cross-retailer cart history, and added product-page delivery estimates for cart lines that are missing a date.
+- Updated the Cartzz identity, landing page and extension package, and deployed the dashboard and comparison service on Railway.
 
 The benchmark tests decisions on controlled fixtures. Live retailer coverage, delivery costs, and availability depend on the region and what each store exposes.
 
@@ -55,7 +66,7 @@ For the dashboard, set `CARTFOLIO_AGENT_TOKEN` to the same random secret of at l
 
 ### Find better deals
 
-The dashboard opens a three-way choice on supported cart items and wishlists. Opening or dismissing the dialog sends no search. Choosing a mode sends one NDJSON request to `/api/compare`. Switching back to a previously opened tab reuses its results.
+The dashboard opens a three-way choice on synced cart items, wishlists and saved-for-later items from any store. Comparisons use the item’s cart currency. Opening or dismissing the dialog sends no search. Choosing a mode sends one NDJSON request to `/api/compare`. Switching back to a previously opened tab reuses its results.
 
 - **Same product** checks the original item and other sellers for the same new product and selected attributes.
 - **Something similar** checks compatible substitutes and other variants. The ranking combines purpose (40%), feature coverage (25%), price (20%), seller evidence (10%) and rating confidence (5%). Differences and missing specifications appear on each card.
@@ -100,7 +111,7 @@ A store's search page is visited before the web-search results and still works w
 **Saved lists.** **Save** on any result adds it to a named list. Lists appear under **Saved** in the sidebar and keep a snapshot of the title, store, price, condition, variant and link from when it was saved. Saving the same listing again refreshes its snapshot. Lists are per account (up to 25 lists of 100 items), and **Delete cart data** removes them. Apply `supabase/migrations/002_saved_lists.sql` after `001_cartfolio.sql` in each Supabase project; the local pilot applies both automatically.
 
 
-Cartzz brings Myntra, Flipkart, Amazon India, and Nykaa carts into a signed-in web dashboard. It shows each item’s photo, variant, quantity, last observed INR price, and retailer-provided expected delivery date or date range. A separate history records observed additions, removals, and quantity changes.
+Cartzz brings shopping carts into a signed-in web dashboard. It shows each item’s photo, variant, quantity, last observed price, and retailer-provided expected delivery date or date range. Open **History** to see synced additions, removals, and quantity changes from all retailers in one timeline. Use the retailer filter to narrow it to one storefront.
 
 Search by product, variant, or retailer. Sort products within each retailer by price or soonest delivery, switch between grid and list views, and open a product’s details from its photo or delivery estimate.
 
@@ -122,7 +133,7 @@ npm run demo
 4. Refresh an open Amazon.in tab. Use **Add to cart** on a search result without opening its product page. Switch to Cartzz to see the add; an open dashboard tab updates without a reload. Try a second product, then open Amazon’s cart to confirm all lines and quantities, including any items already there before capture was enabled.
 5. To test Nykaa, use **Add to Bag** on Nykaa. The dashboard updates from a background read of the shopping bag. Opening the bag also syncs existing items, quantity changes, and removals.
 
-The dashboard starts empty and stores observations locally in Postgres through PGlite under the ignored `.demo-data` directory. Amazon India and Flipkart can sync a confirmed add from the product or results page. Cartzz can also read the retailer’s cart in a temporary background tab after an add. Flipkart gets up to two follow-up reads to catch delayed updates, and a cart the shopper opens takes priority over background checks. Flipkart's cart page renders only after an animation frame, which Chrome never runs in a background tab. A small page-world script (`extension/reader-shim.ts`, registered for `/viewcart` only) runs those callbacks on a timer while the tab is hidden, so the background read can see the cart. Cart entries with no observed delivery estimate say **Estimate unavailable**. Relative promises such as “Tomorrow” are recorded as calendar dates in India time at capture.
+The dashboard starts empty and stores observations locally in Postgres through PGlite under the ignored `.demo-data` directory. Amazon India and Flipkart can sync a confirmed add from the product or results page. Cartzz can also read the retailer’s cart in a temporary background tab after an add. Flipkart gets up to two follow-up reads to catch delayed updates, and a cart the shopper opens takes priority over background checks. Flipkart's cart page renders only after an animation frame, which Chrome never runs in a background tab. A small page-world script (`extension/reader-shim.ts`, registered for `/viewcart` only) runs those callbacks on a timer while the tab is hidden, so the background read can see the cart. Cart entries with no observed delivery estimate say **Estimate unavailable**. Most stores leave the date out of the cart, so the extension also reads it from the product page or results card and adds it to the matching cart line. Dates seen for products outside the cart stay in the browser session. Relative promises such as “Tomorrow” are recorded as calendar dates in the store’s time zone at capture, and dates are read in the store page’s language.
 
 Amazon Canada is included under the Amazon switch. When Amazon is **Partially enabled** after an update, turn it on and allow access to the additional Amazon storefronts. Each storefront keeps its own cart, currency, and history. Local carts and saved lists from an earlier device are available here if its local database was transferred or they were saved to a hosted Cartzz account. You can also open the current carts on the retailer sites to import them into this dashboard.
 
@@ -145,14 +156,14 @@ Run `npm run test:google` to check the whole flow in a browser against a stand-i
 
 ## Other stores (web stores)
 
-**Popular stores** includes regional storefronts such as Nike, PUMA, IKEA, Adidas, Reebok, Best Buy, Costco, eBay, and SHEIN, plus additional Amazon markets. Walmart and Target have their own entries with regional cart links in the main store list. Cartzz stores each market's cart and currency separately. A retailer's selected country, sign-in, and delivery location determine which cart the site will show.
+**Popular stores** includes regional storefronts such as Nike, PUMA, IKEA, Adidas, Reebok, Best Buy, Costco, eBay (Canada, UK, Australia, Germany, France, Italy and Spain), AliExpress US, and SHEIN, plus additional Amazon markets. Walmart and Target have their own entries with regional cart links in the main store list. Cartzz stores each market's cart and currency separately. A retailer's selected country, sign-in, and delivery location determine which cart the site will show.
 
 Besides the dedicated readers above, Cartzz can follow the cart on almost any shopping site. Each site is a *web store* with the id `web:<registrable domain>` (for example `web:ajio.com` or `web:plainstore.co.uk`).
 
 - **Adding a new shop.** The extension asks for HTTPS site access at installation so it can offer **Track this store** on an unfamiliar shop's page. It checks shopping cues locally. Cart sync starts after you select **Track this store**. Choosing **Not now** hides that shop's prompt for 30 days. Turn off **New-store prompts** in the extension to stop the invitations. An account can track up to 120 additional web storefronts.
 - **How the cart is read**, first match wins:
   1. The shop platform's own cart JSON, fetched from the shop's page with the shopper's session: Shopify `/cart.js`, WooCommerce Store API, Magento customer sections and BigCommerce storefront carts. Adds, quantity changes and removals are picked up without opening the cart.
-  2. A cart recipe: declarative selectors (or a JSON endpoint) bundled in `extension/recipes/` or learned by the AI.
+  2. A cart recipe: declarative selectors (or a JSON endpoint) bundled in `extension/recipes/` or learned by the AI. AliExpress and IKEA have bundled recipes, shared by all their countries. A recipe can also name the cart page's saved-for-later rows (`saved`). IKEA's does, and the dashboard shows them under **Saved for later** inside the IKEA box, outside the cart count and subtotal. AliExpress loads long carts as you scroll, so its recipe also checks the cart's own item count and records nothing until every line has loaded.
   3. A heuristic reader on the cart page (`/cart`, `/bag`, `/basket`, `/trolley`, `/checkout/cart` and similar) that finds repeated product rows with a photo, name, price and quantity. When it can't find a confident cart it asks the shopper to check the page instead of recording a wrong one.
   Add-to-cart clicks on any page show the **Added … Syncing details** card from the page's product data, and trigger a fresh read.
 - **AI recipe learning.** When the heuristic finds a likely cart it isn't sure of, the extension sends a masked outline of the cart's HTML (tags, classes and attribute names only; every text, price, link and image is replaced by a token) to `POST /api/extension/recipe/learn`. The server forwards it to the Python agent's `/cart-recipe` endpoint, which uses the provider in `CARTFOLIO_AI_PROVIDER` (`gemini` with `GEMINI_API_KEY`, or `openai` with `OPENAI_API_KEY`). A recipe is kept only if it reads the same number of lines locally, is shared by every account (it contains no personal data), and stops being served after 3 reported failures. Learning is limited per device, per store and per day (`CARTFOLIO_RECIPE_DAILY_LIMIT`).
@@ -160,6 +171,8 @@ Besides the dedicated readers above, Cartzz can follow the cart on almost any sh
 - **Server switch.** In production, every web store needs the global `web` flag in `cartfolio.store_flags` set to `live_enabled = true` (migration `007_web_stores.sql` adds it switched off). Each web store also gets its own flag row, so a single store can be paused.
 
 Run `npm run test:web-stores` against the isolated loopback pilot with the regular extension build (`CARTFOLIO_ORIGIN` and `CARTFOLIO_EXTENSION_DIR` set as for the Flipkart test). It serves a Shopify shop, a WooCommerce shop and an unknown shop locally, and checks the popular-store list, **Track this store**, existing-cart import, adds, the heuristic cart read, removals, an empty basket and the dashboard.
+
+Run `npm run test:global-stores` with the same setup to check AliExpress, IKEA, Etsy and eBay UK. Its pages are cut down from the live carts. Etsy and eBay refuse automated browsers, so check those two by hand in your own Chrome after changing the reader.
 
 To check the real sites, run `npm run test:live-stores` (optionally followed by store names, such as `ikea decathlon`) with the same isolated setup. It opens a visible Chromium window with the extension, searches each store, uses its own add button on a guest cart, opens the cart and reports what reached the dashboard. It never signs in, enters a location or buys anything, and reports bot protection as blocked. Screenshots and `results.json` go to `CARTFOLIO_PROBE_DIR` (default `probe-results`).
 

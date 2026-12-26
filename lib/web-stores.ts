@@ -98,7 +98,7 @@ export function webProductUrl(input: string | null | undefined, domain: string):
 // Image CDNs that stores commonly serve product photos from. A photo on the store's own domain is always allowed.
 const imageCdns = [
   /^cdn\.shopify\.com$/, /\.myshopify\.com$/, /\.scene7\.com$/, /\.walmartimages\.com$/, /\.cloudfront\.net$/,
-  /\.akamaized\.net$/, /\.imgix\.net$/, /\.alicdn\.com$/, /\.ltwebstatic\.com$/, /\.etsystatic\.com$/, /\.bbystatic\.com$/,
+  /\.akamaized\.net$/, /\.imgix\.net$/, /\.alicdn\.com$/, /\.aliexpress-media\.com$/, /\.ltwebstatic\.com$/, /\.etsystatic\.com$/, /\.bbystatic\.com$/,
   /\.sdlcdn\.com$/, /\.fcglcdn\.com$/, /\.mediadecathlon\.com$/, /^cdn\.grofers\.com$/, /\.bbassets\.com$/, /\.nooncdn\.com$/,
   /\.costco-static\.com$/, /^m\.media-amazon\.com$/, /\.wixstatic\.com$/, /\.squarespace-cdn\.com$/, /\.bigcommerce\.com$/,
   /^i\d\.wp\.com$/, /^res\.cloudinary\.com$/, /\.kwcdn\.com$/, /^assets\.ajio\.com$/, /^rukminim?\d*\.flixcart\.com$/,
@@ -107,13 +107,15 @@ const imageCdns = [
   /^static\.nike\.com$/, /^images\.puma\.com$/
 ];
 const keepImageParams = new Set(["v", "width", "w", "h", "height", "wid", "hei", "fmt", "qlt", "format"]);
+const retailerImageHost: Readonly<Record<string, string>> = { "zepto.com": "cdn.zeptonow.com" };
 
 export function webImageUrl(input: string | null | undefined, domain: string): string | null {
   if (!input) return null;
   try {
     const url = new URL(input);
     if (url.protocol !== "https:" || url.port || url.username || url.password || url.pathname.length > 490) return null;
-    if (!onDomain(url.hostname, domain) && !imageCdns.some(pattern => pattern.test(url.hostname))) return null;
+    if (!onDomain(url.hostname, domain) && url.hostname !== retailerImageHost[domain] &&
+        !imageCdns.some(pattern => pattern.test(url.hostname))) return null;
     if (/\.(?:svg|gif|html?|js)$/i.test(url.pathname)) return null;
     const params = new URLSearchParams();
     for (const [key, value] of url.searchParams) {
@@ -131,6 +133,15 @@ const selector = z.string().trim().min(1).max(300).refine(value => !/[<{}]|javas
 const attribute = z.string().regex(/^[a-z][a-z0-9_:-]{0,40}$/);
 const optionalSelector = selector.nullable().optional();
 const jsonPath = z.string().regex(/^[\w$-]+(?:\.[\w$-]+){0,8}$/);
+const rowFields = z.object({
+  key: optionalSelector, keyAttr: attribute.nullable().optional(),
+  name: selector, link: optionalSelector, variant: optionalSelector,
+  qty: selector, qtyAttr: attribute.nullable().optional(),
+  /** For stores that leave the quantity box out of one-of-a-kind lines. Elsewhere a missing quantity means a half-loaded row. */
+  qtyDefault: z.literal(1).optional(),
+  price: optionalSelector, image: optionalSelector, eta: optionalSelector
+});
+export type RowFields = z.infer<typeof rowFields>;
 export const domRecipe = z.object({
   version: z.literal(1),
   cartUrl: z.string().regex(/^\/[^\s]{0,200}$/).nullable().optional(),
@@ -142,14 +153,13 @@ export const domRecipe = z.object({
   rows: selector,
   empty: optionalSelector,
   loading: optionalSelector,
+  /** The cart's own count of lines, not units. When it is shown, that many rows must load before they are recorded. */
+  count: optionalSelector,
   badge: optionalSelector,
   addControl: z.string().max(200).nullable().optional(),
-  fields: z.object({
-    key: optionalSelector, keyAttr: attribute.nullable().optional(),
-    name: selector, link: optionalSelector, variant: optionalSelector,
-    qty: selector, qtyAttr: attribute.nullable().optional(),
-    price: optionalSelector, image: optionalSelector, eta: optionalSelector
-  })
+  /** Saved-for-later rows shown on the cart page, outside the cart itself. */
+  saved: z.object({ rows: selector, fields: rowFields }).nullable().optional(),
+  fields: rowFields
 });
 export const jsonRecipe = z.object({
   version: z.literal(1),
@@ -182,8 +192,10 @@ export type WebCatalogEntry = {
   cart: string;
   /** Host names the store's pages and cart are served from, used for Chrome site access. */
   hosts: string[];
-  /** The cart page is a drawer or needs a delivery location set by the shopper. */
+  /** The shopper needs to set a delivery location on the retailer. */
   needsLocation?: boolean;
+  /** The storefront opens its cart from a header control. */
+  cartDrawer?: true;
   market?: string;
   logo?: string;
   primary?: RegionalRetailer;
@@ -222,8 +234,8 @@ export const webCatalog: WebCatalogEntry[] = [
   { domain: "decathlon.in", name: "Decathlon", currency: "INR", group: "india-retail", cart: "https://www.decathlon.in/cart", hosts: ["www.decathlon.in"] },
   { domain: "ikea.com", name: "IKEA", currency: "INR", group: "india-retail", cart: "https://www.ikea.com/in/en/shoppingcart/", hosts: ["www.ikea.com"] },
   // India: quick commerce and grocery
-  { domain: "blinkit.com", name: "Blinkit", currency: "INR", group: "india-quick", cart: "https://blinkit.com/", hosts: ["blinkit.com"], needsLocation: true },
-  { domain: "zepto.com", name: "Zepto", currency: "INR", group: "india-quick", cart: "https://www.zepto.com/", hosts: ["www.zepto.com"], needsLocation: true },
+  { domain: "blinkit.com", name: "Blinkit", currency: "INR", group: "india-quick", cart: "https://blinkit.com/#cartfolio-cart", hosts: ["blinkit.com"], needsLocation: true, cartDrawer: true },
+  { domain: "zepto.com", name: "Zepto", currency: "INR", group: "india-quick", cart: "https://www.zepto.com/#cartfolio-cart", hosts: ["www.zepto.com"], needsLocation: true, cartDrawer: true },
   { domain: "swiggy.com", name: "Swiggy Instamart", currency: "INR", group: "india-quick", cart: "https://www.swiggy.com/instamart/checkout", hosts: ["www.swiggy.com"], needsLocation: true },
   { domain: "bigbasket.com", name: "BigBasket", currency: "INR", group: "india-quick", cart: "https://www.bigbasket.com/basket/", hosts: ["www.bigbasket.com"], needsLocation: true },
   // Global
@@ -231,7 +243,8 @@ export const webCatalog: WebCatalogEntry[] = [
   { domain: "target.com", name: "Target US", currency: "USD", group: "global", cart: "https://www.target.com/cart", hosts: ["www.target.com"], primary: "target" },
   { domain: "bestbuy.com", name: "Best Buy", currency: "USD", group: "global", cart: "https://www.bestbuy.com/cart", hosts: ["www.bestbuy.com"] },
   { domain: "etsy.com", name: "Etsy", currency: "USD", group: "global", cart: "https://www.etsy.com/cart", hosts: ["www.etsy.com"] },
-  { domain: "aliexpress.com", name: "AliExpress", currency: "USD", group: "global", cart: "https://www.aliexpress.com/p/shoppingcart/index.html", hosts: ["www.aliexpress.com"] },
+  { domain: "aliexpress.com", name: "AliExpress", currency: "USD", group: "global", cart: "https://www.aliexpress.com/p/shoppingcart/index.html",
+    hosts: ["www", "es", "fr", "de", "pt", "it", "nl", "pl", "ja", "ko", "ar", "he", "tr", "th", "vi", "id"].map(name => name + ".aliexpress.com") },
   { domain: "shein.com", name: "SHEIN", currency: "USD", group: "global", cart: "https://us.shein.com/cart", hosts: ["us.shein.com", "www.shein.com"] },
   { domain: "noon.com", name: "noon", currency: "AED", group: "global", cart: "https://www.noon.com/uae-en/cart/", hosts: ["www.noon.com"] },
   { domain: "costco.com", name: "Costco", currency: "USD", group: "global", cart: "https://www.costco.com/CheckoutCartDisplayView", hosts: ["www.costco.com"] }
@@ -257,12 +270,27 @@ export function marketCurrency(market: string | undefined) {
   return market && Object.hasOwn(marketCurrencies, market) ? marketCurrencies[market] : undefined;
 }
 
+export function defaultCurrencyMarket(currency: CurrencyCode) {
+  return Object.keys(marketCurrencies).find(market => marketCurrencies[market] === currency);
+}
+
 export function storefrontCurrency(store: WebStoreId) {
   return marketCurrency(webMarket(store)) ?? marketCurrency(webDomain(store).split(".").at(-1));
 }
 
+// Stores on a .com that ship worldwide, so their domain says nothing about where the shopper is.
+const worldwide = new Set(["etsy.com", "aliexpress.com"]);
+/** The country a web store sells in, when its address or catalog entry says so. */
+export function storeMarket(store: WebStoreId) {
+  const domain = webDomain(store);
+  const market = webMarket(store) ?? domain.split(".").at(-1);
+  if (marketCurrency(market)) return market === "uk" ? "gb" : market;
+  const currency = worldwide.has(domain) ? undefined : catalogEntry(store)?.currency;
+  return currency === "INR" ? "in" : currency === "USD" ? "us" : currency === "AED" ? "ae" : undefined;
+}
+
 const countryNames = new Intl.DisplayNames("en", { type: "region" });
-function marketName(market: string) {
+export function marketName(market: string) {
   return countryNames.of((market === "uk" ? "gb" : market).toUpperCase()) ?? market.toUpperCase();
 }
 
@@ -320,7 +348,15 @@ const regionalWebStorefronts: WebCatalogEntry[] = [
   { domain: "target.com.au", name: "Target Australia", currency: "AUD", group: "regional", cart: "https://www.target.com.au/spc/basket/", hosts: ["www.target.com.au"], logo: "web-target.com", primary: "target" },
   { domain: "bestbuy.ca", name: "Best Buy Canada", currency: "CAD", group: "regional", cart: "https://www.bestbuy.ca/en-ca/basket", hosts: ["www.bestbuy.ca"], logo: "web-bestbuy.com" },
   { domain: "costco.ca", name: "Costco Canada", currency: "CAD", group: "regional", cart: "https://www.costco.ca/CheckoutCartDisplayView", hosts: ["www.costco.ca"], logo: "web-costco.com" },
-  { domain: "ebay.ca", name: "eBay Canada", currency: "CAD", group: "regional", cart: "https://cart.ebay.ca/", hosts: ["www.ebay.ca", "cart.ebay.ca"], logo: "ebay" },
+  // AliExpress sends shoppers in the United States to its own domain.
+  { domain: "aliexpress.us", name: "AliExpress US", currency: "USD", group: "regional", cart: "https://www.aliexpress.us/p/shoppingcart/index.html", hosts: ["www.aliexpress.us"], logo: "web-aliexpress.com" },
+  ...([
+    ["ebay.ca", "Canada", "CAD"], ["ebay.co.uk", "UK", "GBP"], ["ebay.com.au", "Australia", "AUD"], ["ebay.de", "Germany", "EUR"],
+    ["ebay.fr", "France", "EUR"], ["ebay.it", "Italy", "EUR"], ["ebay.es", "Spain", "EUR"]
+  ] as const).map(([domain, country, currency]): WebCatalogEntry => ({
+    domain, name: "eBay " + country, currency, group: "regional", cart: `https://cart.${domain}/`,
+    hosts: ["www." + domain, "cart." + domain], logo: "ebay"
+  })),
   { domain: "desertcart.com", name: "Desertcart US", currency: "USD", group: "regional", cart: "https://www.desertcart.com/#cartfolio-cart", hosts: ["www.desertcart.com"], logo: "desertcart" },
   { domain: "shein.com", market: "ca", name: "SHEIN Canada", currency: "CAD", group: "regional", cart: "https://ca.shein.com/cart", hosts: ["ca.shein.com"], logo: "web-shein.com" },
   ...([["nike.com", "ca"], ["puma.com", "ca"], ["ikea.com", "us"], ["ikea.com", "ca"], ["ikea.com", "gb"], ["desertcart.com", "ca"],
