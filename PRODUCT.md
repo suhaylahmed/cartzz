@@ -5,16 +5,16 @@
 web
 
 ## Stack
-Next.js, Supabase Postgres and Google sign-in, Vercel, and a TypeScript Manifest V3 extension for desktop Chrome.
+Next.js, Postgres, Google sign-in, a Python comparison agent, Railway, and a TypeScript Manifest V3 extension for desktop Chrome.
 
 ## Users
-People shopping across Myntra, Flipkart, Amazon India, and Nykaa who want to check their carts later without revisiting four stores.
+People shopping across several online stores who want to see their carts in one place and check whether an item has a better deal before they buy.
 
 ## Product Purpose
-Show the latest observed cart and change history per store. Capture the expected delivery date or range for an item when the retailer shows it.
+Show the latest observed cart and change history per store. Capture the expected delivery date or range for an item when the retailer shows it. Check a cart item against the same product, similar options and second-hand listings, with any stated delivery charge included.
 
 ## Operating Context
-One active capture profile per account. The signed-in dashboard works on phones and desktop browsers. Indian storefronts and INR. Explicit store opt-in and read-only capture. Release only after all four real integrations clear review and pass testing.
+One active capture profile per account. The signed-in dashboard works on phones and desktop browsers. Storefronts in several countries, each with its own cart and currency. Supported stores turn on after pairing and can be paused, and capture is read-only.
 
 ## Product Principles
 - Put store, product, quantity, price, and expected delivery in the same scan.
