@@ -50,7 +50,7 @@ These are live checks, so results depend on what each store shows at that moment
 
 ## Run it locally
 
-You need Node.js 24 or newer. This walkthrough uses sample offers and needs no store login or API key.
+You need Node.js 24 or newer. This walkthrough uses sample offers and needs no store login or API key. To run live comparisons, see [API keys and services](#api-keys-and-services).
 
 ```sh
 npm ci
@@ -62,6 +62,57 @@ npm run test:deals-ui -- test-results/forgehacks
 Open `test-results/forgehacks/deals-panel.png` to see the outcome. A ₹76,499 offer costs ₹77,498 with delivery, so a ₹76,999 offer with free delivery ranks first.
 
 To try cart capture, run `npm run extension` and `npm run demo`, then follow [the Chrome setup](docs/extension-and-stores.md#test-a-retailer-in-your-chrome-profile).
+
+## API keys and services
+
+**Just trying Cartzz?** You need nothing. The [live demo](https://web-production-05a278d7.up.railway.app/try) works with no keys, account or extension.
+
+**Running the AI agent yourself** needs one AI provider. Usage is billed to your own account.
+
+| Option | Keys | How it finds listings |
+| --- | --- | --- |
+| **OpenAI** (simplest) | [`OPENAI_API_KEY`](https://platform.openai.com/api-keys) | OpenAI's built-in web search |
+| **Gemini** | [`GEMINI_API_KEY`](https://aistudio.google.com/apikey) and [`BRAVE_SEARCH_API_KEY`](https://brave.com/search/api/) | Brave Search finds pages and Gemini reads them |
+
+You don't need API keys from any store, because the agent reads public store pages. Google sign-in and a hosted Postgres database are only needed when you [deploy it](docs/setup-and-deploy.md).
+
+### Set up the agent
+
+You need Node.js 24 or newer and Python 3.12. These commands are for macOS and Linux.
+
+1. Install everything:
+
+   ```sh
+   npm ci
+   python3.12 -m venv .venv
+   .venv/bin/python -m pip install -r shopping-agent.requirements.txt
+   .venv/bin/python -m playwright install chromium
+   .venv/bin/python -m patchright install chromium
+   ```
+
+2. Run `openssl rand -hex 32` to make a shared secret. The dashboard uses it to talk to the agent.
+
+3. Create `.env.agent` in the project folder:
+
+   ```sh
+   CARTFOLIO_AI_PROVIDER=openai
+   OPENAI_API_KEY=your-openai-key
+   CARTFOLIO_AGENT_TOKEN=your-shared-secret
+   ```
+
+   For Gemini, set `CARTFOLIO_AI_PROVIDER=gemini` and use `GEMINI_API_KEY` and `BRAVE_SEARCH_API_KEY` instead of the OpenAI key.
+
+4. Create `.env.local` in the same folder, with the same secret:
+
+   ```sh
+   CARTFOLIO_COMPARE_ENABLED=1
+   CARTFOLIO_AGENT_URL=http://127.0.0.1:8090
+   CARTFOLIO_AGENT_TOKEN=your-shared-secret
+   ```
+
+5. Run `npm run agent` in one terminal and `npm run dev` in another, then open `http://127.0.0.1:3000/try`.
+
+Git ignores both files, so your keys stay on your machine. See [the agent docs](docs/comparison-agent.md) for models, limits and other settings.
 
 ## What was built during ForgeHacks
 
