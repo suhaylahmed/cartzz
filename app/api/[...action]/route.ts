@@ -64,6 +64,9 @@ function deviceToken(request: Request) {
   return token;
 }
 
+/** Extensions after 0.7.13 send their version, and know every storefront in the catalog. */
+const listsAllStorefronts = (request: Request) => request.headers.has("x-cartzz-version");
+
 function requireDashboardOrigin(request: Request) {
   if (request.headers.get("origin") !== appOrigin()) throw new repo.HttpError(403, "Invalid request origin.");
 }
@@ -113,7 +116,7 @@ async function handle(request: Request, context: Context) {
     if (path.startsWith("extension/")) {
       requireExtensionOrigin(request);
       if (request.method === "GET" && path === "extension/state") {
-        return json(await repo.deviceState(deviceToken(request)));
+        return json(await repo.deviceState(deviceToken(request), listsAllStorefronts(request)));
       }
       if (request.method === "GET" && path === "extension/recipe") {
         return json(await recipeFor(deviceToken(request), webStoreId.parse(url.searchParams.get("store"))));
@@ -126,7 +129,7 @@ async function handle(request: Request, context: Context) {
           return json(await repo.startPairing(tokenDigest, codeDigest, source && isIP(source) ? source : "local"), 201);
         }
         const token = deviceToken(request);
-        if (path === "extension/defaults") return json(await repo.enableDefaultStores(token));
+        if (path === "extension/defaults") return json(await repo.enableDefaultStores(token, listsAllStorefronts(request)));
         if (path === "extension/retailer-consent") {
           const { retailer, enabled } = await body(request, retailerConsent);
           return json(await repo.setRetailerConsent(token, retailer, enabled));

@@ -13,6 +13,14 @@ type CartRow = Omit<Cart, "available" | "syncedAt"> & {
 type Device = { id: string; user_id: string; created_at: Date | string };
 type Flag = { store: CartStore | "web"; live_enabled: boolean };
 const defaultCartStores = [...storeIds, ...defaultWebStores];
+/**
+ * Storefronts that version 0.7.13, the first on the Chrome Web Store, doesn't know. It would list each country as a
+ * separate paused row, so they turn on by default only for an extension that sends its version, as later ones do.
+ */
+const laterStorefronts = new Set([...retailerRegions("adidas"), ...retailerRegions("sephora")]
+  .filter(entry => !["adidas.com", "adidas.ca", "adidas.co.uk"].includes(entry.domain)).map(catalogStoreId));
+const defaultStorefronts = (listsAll: boolean) =>
+  listsAll ? allWebStorefronts : allWebStorefronts.filter(entry => !laterStorefronts.has(catalogStoreId(entry)));
 /** A web store needs both its own flag and the global 'web' switch. */
 function available(flag?: Flag, web?: Flag) {
   if (demoMode() || localDataMode()) return true;
@@ -52,7 +60,7 @@ function publicCart(store: CartStore, available: boolean, row?: CartRow): Cart {
   };
 }
 
-async function readCarts(db: Query, user: string) {
+async function readCarts(db: Query, user: string, listsAll = false) {
   const [{ rows: flags }, { rows }] = await Promise.all([
     db.query<Flag>("select * from cartfolio.store_flags"),
     db.query<CartRow>("select * from cartfolio.carts where user_id = $1", [user])
@@ -64,15 +72,15 @@ async function readCarts(db: Query, user: string) {
   const webCarts = rows.filter(row => isWebStore(row.store)).map(row =>
     publicCart(row.store, available(byFlag.get(row.store), web), row));
   const defaultsPending = known.some(cart => cart.available && !byStore.has(cart.store)) ||
-    (!fixtureMode() && (demoMode() || localDataMode() || web?.live_enabled) && defaultWebStores.some(store =>
+    (!fixtureMode() && (demoMode() || localDataMode() || web?.live_enabled) && defaultStorefronts(listsAll).map(catalogStoreId).some(store =>
       !byStore.has(store) && byFlag.get(store)?.live_enabled !== false));
   return { carts: [...known, ...webCarts], defaultsPending: !!defaultsPending, webAvailable: available({ store: "web", live_enabled: !!web?.live_enabled }) };
 }
 
-async function ensureDefaultStores(db: Query, user: string) {
+async function ensureDefaultStores(db: Query, user: string, listsAll: boolean) {
   const local = demoMode() || localDataMode();
   const { rows: [web] } = await db.query<Flag>("select * from cartfolio.store_flags where store = 'web' for share");
-  const catalog = !fixtureMode() && (local || web?.live_enabled) ? allWebStorefronts : [];
+  const catalog = !fixtureMode() && (local || web?.live_enabled) ? defaultStorefronts(listsAll) : [];
   const ids = catalog.map(catalogStoreId);
   if (ids.length) {
     await db.query("insert into cartfolio.store_flags(store, live_enabled) select unnest($1::text[]), true on conflict do nothing", [ids]);
@@ -127,7 +135,8 @@ export async function approvePairing(user: string, id: string, code: string) {
       [id, user, request.token_digest]);
     await db.query("update cartfolio.carts set enabled = enabled and store = any($2::text[]), revision = revision + 1, baseline = false, " +
       "attention = synced_at is not null, last_sequence = 0, last_document = 0 where user_id = $1", [user, defaultCartStores]);
-    await ensureDefaultStores(db, user);
+    // The dashboard approves the pairing, so the extension's version is unknown here. It asks for the rest itself.
+    await ensureDefaultStores(db, user, false);
   });
 }
 
@@ -158,10 +167,10 @@ export async function dashboard(user: string) {
     carts: device ? carts : carts.map(cart => ({ ...cart, enabled: false })), saved, demo: demoMode() };
 }
 
-export async function deviceState(token: string) {
+export async function deviceState(token: string, listsAll = false) {
   const db = await database();
   const device = await activeDevice(db, token);
-  const { carts, defaultsPending, webAvailable } = await readCarts(db, device.user_id);
+  const { carts, defaultsPending, webAvailable } = await readCarts(db, device.user_id, listsAll);
   const { rows: [{ sequence }] } = await db.query<{ sequence: string | number }>(
     "select coalesce(max(last_sequence), 0) as sequence from cartfolio.carts where user_id = $1", [device.user_id]);
   return { defaultsPending, webAvailable, sequence: Number(sequence), carts: carts.map(({ store, enabled, available, revision, baseline, attention, items, wishlisted }) =>
@@ -170,15 +179,15 @@ export async function deviceState(token: string) {
       products: [...new Set([...items, ...wishlisted].map(item => deliveryProductIdentity(item.url, store, item.variant)).filter(id => id !== null))] })) };
 }
 
-export async function enableDefaultStores(token: string) {
+export async function enableDefaultStores(token: string, listsAll = false) {
   const db = await database();
   const { user_id: user } = await activeDevice(db, token);
   await db.transaction(async tx => {
     await accountLock(tx, user);
     await activeDevice(tx, token);
-    await ensureDefaultStores(tx, user);
+    await ensureDefaultStores(tx, user, listsAll);
   });
-  return deviceState(token);
+  return deviceState(token, listsAll);
 }
 
 export async function setRetailerConsent(token: string, retailer: RegionalRetailer, enabled: boolean) {

@@ -517,7 +517,8 @@ class ApiError extends Error {
 }
 
 async function api<T>(path: string, token?: string, payload?: object): Promise<T> {
-  const headers: Record<string, string> = {};
+  // The server lists newer storefronts only for a version that knows them.
+  const headers: Record<string, string> = { "X-Cartzz-Version": chrome.runtime.getManifest().version };
   if (token) headers.Authorization = "Bearer " + token;
   if (payload) headers["Content-Type"] = "application/json";
   const response = await fetch(apiUrl(path), {
