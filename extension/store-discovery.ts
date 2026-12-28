@@ -1,4 +1,4 @@
-export {};
+import { looksLikeShop } from "./generic/storefront";
 
 declare const __APP_ORIGIN__: string;
 
@@ -23,20 +23,6 @@ context.cartfolioDiscoveryStop = () => {
 
 const meta = (name: string) =>
   document.querySelector(`meta[property="${name}"], meta[name="${name}"]`)?.getAttribute("content");
-
-function looksLikeShop() {
-  if (meta("og:type") === "product" || meta("product:price:amount")) return true;
-  if ([...document.querySelectorAll('script[type="application/ld+json"]')].slice(0, 12).some(node =>
-    /"@type"\s*:\s*(?:\[\s*)?"(?:Product|Offer|Store|OnlineStore)"/i.test((node.textContent ?? "").slice(0, 120_000)))) return true;
-  const links = document.querySelector('a[href*="/cart"], a[href*="/basket"], a[href*="/bag"]');
-  if (links && document.querySelector('a[href*="/product/"], a[href*="/products/"], a[href*="/p/"], [itemtype$="/Product"]')) return true;
-  // Shopify storefronts such as Ridge can open a drawer from a button, with no cart link on the homepage.
-  if (document.querySelector("meta[name='shopify-checkout-api-token'], #shopify-features, script[src*='cdn.shopify.com']") &&
-      document.querySelector('a[href*="/products/"], a[href*="/collections/"]')) return true;
-  return [...document.querySelectorAll('button, [role="button"], input[type="submit"]')].slice(0, 250).some(node =>
-    /^(?:add to (?:cart|bag|basket|trolley)|ajouter au panier|agregar al carrito|añadir al carrito)\b/i.test(
-      (node.getAttribute("aria-label") || node.getAttribute("value") || node.textContent || "").trim()));
-}
 
 function scheduleCheck() {
   if (checkTimer) return;

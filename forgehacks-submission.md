@@ -62,4 +62,4 @@ Next.js, React, TypeScript, Chrome Extension (Manifest V3), Python, FastAPI, Pla
 
 ## Images to upload
 
-Thumbnail: `forgehacks-thumbnail.png`. Gallery: the six images in `forgehacks-gallery/`.
+Thumbnail: `forgehacks-thumbnail.png`. Gallery: the nine unedited website screenshots in `forgehacks-website-pictures/`.

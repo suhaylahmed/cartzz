@@ -151,6 +151,7 @@ function respond(route) {
     body: page("", '<main><div class="cart-title"><h1>Shopping cart</h1> (1 item)</div>' +
       '<article data-cart-item-id="target-sku"><a href="/p/target-fixture">Target test item</a>' +
       '<span>$18.95</span><input type="number" aria-label="Quantity" value="1"></article></main>') });
+  if (Object.hasOwn(notShops, url.hostname)) return route.fulfill({ contentType: "text/html", body: page(...notShops[url.hostname]) });
   if (url.hostname === "www.docs.example") return route.fulfill({ contentType: "text/html", body: page("", "<h1>Help centre</h1>") });
   const shop = Object.keys(shops).find(key => shops[key].host === url.hostname);
   if (!shop) return route.fulfill({ contentType: "image/svg+xml", body: svg });
@@ -177,6 +178,22 @@ function respond(route) {
     `<header><a href="/basket" aria-label="Basket"><span>${qty.plain}</span></a></header><main><h1>Blue Enamel Mug</h1>` +
     '<button data-act="add">Add to basket</button><div id="toast" role="status" hidden>Added to basket</div></main>' + script) });
 }
+
+// Pages that share a shop's vocabulary without being one. None of them may show the prompt.
+const notShops = {
+  "www.saas-plans.example": ['<meta property="og:type" content="product"><script type="application/ld+json">{"@type":"SoftwareApplication",' +
+    '"name":"Planner","offers":{"@type":"Offer","price":"12","priceCurrency":"USD"}}</script>',
+    '<nav><a href="/products/planner">Planner</a><a href="/pricing">Pricing</a></nav><h1>Plans</h1><button>Start free trial</button>'],
+  "www.gadget-review.example": ['<script type="application/ld+json">{"@type":"Product","name":"Phone","review":{"@type":"Review"},' +
+    '"offers":{"@type":"Offer","price":"799","priceCurrency":"USD"}}</script>',
+    '<h1>Phone review</h1><a href="https://www.kettle-shop.com/cart">Buy at Kettle Shop</a><a href="/products/phones">Phones</a>'],
+  "www.essays.example": ["", '<h1>A history of the shopping cart</h1><a href="/p/first-post">First post</a><a href="/wiki/Cart">Cart</a>' +
+    '<a href="https://www.museum.example/carthistory.html">Museum</a><a href="/bagels">Bagels</a>'],
+  "www.ui-kit.example": ["", '<h1>Button</h1><a href="/docs/button">Docs</a><button>Add to cart</button><button aria-label="Open cart">Cart</button>'],
+  // Software sold by subscription can have a cart of its own.
+  "www.meetings-app.example": ["", '<button aria-label="Shopping cart"></button><nav><a href="/en/products/team-chat">Team chat</a></nav>' +
+    '<div><h2>Pro</h2><p>$13.33/month per user</p><a href="/en/products/meetings">See plan</a></div>']
+};
 
 async function until(read, name, timeout = 25000) {
   const deadline = Date.now() + timeout;
@@ -322,6 +339,11 @@ try {
   await docs.bringToFront();
   await docs.waitForTimeout(700);
   assert.equal(await docs.locator("#cartfolio-store-prompt").count(), 0);
+  for (const host of Object.keys(notShops)) {
+    await docs.goto("https://" + host + "/");
+    await docs.waitForTimeout(700);
+    assert.equal(await docs.locator("#cartfolio-store-prompt").count(), 0, host + " is not a shop");
+  }
   await docs.close();
 
   async function choosePrompt(tab, accept) {

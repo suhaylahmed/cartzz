@@ -1,5 +1,6 @@
 import { type CartStore, coreStoreIds, cultureCircleCart, desertcartCart, isAmazonStore, isWebStore, storeIds, storePermissionPatterns, storefrontHosts, stores, temuRegion, type StoreId } from "../lib/cart";
 import { catalogEntry, registrableDomain, webDomain, webPermissionPatterns, webStoreFor, type WebStoreId } from "../lib/web-stores";
+import { genericCartPath } from "./generic/storefront";
 
 declare const __APP_ORIGIN__: string;
 declare const __DEMO__: boolean;
@@ -80,8 +81,7 @@ export function isReaderStore(store: CartStore | undefined): store is ReaderStor
   return store !== undefined;
 }
 
-// Paths that are a cart on most shops. A recipe or catalog entry can name a store's own path.
-export const genericCartPath = /(?:^|\/)(?:cart|carts|bag|basket|trolley|viewcart|shoppingcart|shopping[-_]cart|shopping-bag|shoppingbag|my-cart|mycart|panier|warenkorb|carrito|carrello|carrinho|cesta|winkelwagen|winkelmand|koszyk|korzina|kosik|varekurv|varukorg|handlekurv|sepetim|cos-de-cumparaturi|kalathi-agoron)(?:\/|\.html?|\.php|\.aspx|$)|\/checkout\/cart|CheckoutCartDisplayView/i;
+export { genericCartPath };
 
 // Temu opens the same address in every country and keeps the region in the session. A region can also lead the path.
 const temuCartPath = new RegExp("^" + temuRegion + "/shopping_cart\\.html$", "i");

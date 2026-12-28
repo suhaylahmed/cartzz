@@ -172,9 +172,7 @@ export function quantityFrom(text: string | null | undefined) {
   return match && +match[1] > 0 && +match[1] <= 999 ? +match[1] : null;
 }
 
-const addLabel = /^(?:\+\s*)?(?:add\s+(?:item|(?:\d{1,3}\s+(?:items?\s+)?|["“«][^"”»]{1,200}["”»]\s+)?to\s+(?:my\s+|your\s+|the\s+)?(?:shopping\s+)?(?:cart|bag|basket|trolley))|move to (?:cart|bag|basket)|in den warenkorb|ajouter (?:(?:\d{1,3} articles?|["“«][^"”»]{1,200}["”»]) )?(?:au|dans le) panier|(?:añadir|agregar) al carrito|aggiungi al carrello|adicionar (?:ao carrinho|à sacola)|в корзину|أضف إلى (?:السلة|سلة التسوق|عربة التسوق)|カートに(?:入れる|追加(?:する)?)|(?:toevoegen aan|in) (?:de )?winkel(?:wagen|mand(?:je)?)|dodaj do koszyka|lägg (?:till )?i (?:varukorg(?:en)?|kundvagn(?:en)?)|(?:tilføj til|læg i) (?:indkøbs)?kurv(?:en)?|legg (?:til )?i handlekurv(?:en)?|lisää ostoskoriin|přidat do košíku|pridať do košíka|(?:hozzáadás a kosárhoz|kosárba)|adaug[ăa] [îi]n co[șş]|προσθήκη στο καλάθι|sepete ekle|장바구니(?:에)? ?(?:담기|추가)|(?:הוסף|הוספה) ל(?:עגלה|סל)|додати (?:в|до) кошика?|добави в количката|dodaj v košarico|dodaj u košaricu|į krepšelį|pievienot grozam|lisa ostukorvi|adicionar ao cesto|加入购物车|加入購物車)(?![\p{L}\p{N}])/iu;
-/** Whether a control's label adds to the cart, including "Add 2 items to cart" and "Add “Mug” to cart". */
-export const isAddLabel = (label: string) => addLabel.test(label);
+export { isAddLabel } from "./storefront";
 
 export function absoluteUrl(value: string | null | undefined, base = globalThis.location?.href) {
   if (!value) return null;
