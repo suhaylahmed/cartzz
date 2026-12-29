@@ -6,6 +6,8 @@
 
 **[Try a live comparison](https://web-production-05a278d7.up.railway.app/try)** (no sign-in or extension needed) · **[Add to Chrome](https://chromewebstore.google.com/detail/cartzz/fphgfconmfjpkihelnnnpodfdhdejkjf)** · [Open the dashboard](https://web-production-05a278d7.up.railway.app/)
 
+**The Cartzz extension is published on the Chrome Web Store.** Judges can install it and try it here: **[Cartzz on the Chrome Web Store](https://chromewebstore.google.com/detail/cartzz/fphgfconmfjpkihelnnnpodfdhdejkjf)**
+
 ForgeHacks December 2026 · **Track: Open Innovation**
 
 ## The problem
@@ -48,7 +50,11 @@ The model proposes and the code decides, so an answer from the model that the pa
 
 These are live checks, so results depend on what each store shows at that moment.
 
-To use Cartzz with your own carts, [install the extension from the Chrome Web Store](https://chromewebstore.google.com/detail/cartzz/fphgfconmfjpkihelnnnpodfdhdejkjf).
+### Try it with your own carts
+
+1. Install [Cartzz from the Chrome Web Store](https://chromewebstore.google.com/detail/cartzz/fphgfconmfjpkihelnnnpodfdhdejkjf).
+2. Open Cartzz from Chrome's Extensions menu, select **Pair Chrome**, and enter the code on the pairing page. Sign in with Google if asked.
+3. Open your cart on a supported store. Its items appear in [the dashboard](https://web-production-05a278d7.up.railway.app/), ready to compare.
 
 ## Run it locally
 
