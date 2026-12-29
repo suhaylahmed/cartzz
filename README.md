@@ -4,7 +4,7 @@
 
 **Cartzz checks the items already in your shopping carts for a better deal.** A Chrome extension brings carts from different stores into one dashboard. An AI agent then looks for the same item, something similar, or a second-hand listing, and code checks what it finds against the store's own page before recommending it.
 
-**[Try a live comparison](https://web-production-05a278d7.up.railway.app/try)** (no sign-in or extension needed) · [Open the dashboard](https://web-production-05a278d7.up.railway.app/)
+**[Try a live comparison](https://web-production-05a278d7.up.railway.app/try)** (no sign-in or extension needed) · **[Add to Chrome](https://chromewebstore.google.com/detail/cartzz/fphgfconmfjpkihelnnnpodfdhdejkjf)** · [Open the dashboard](https://web-production-05a278d7.up.railway.app/)
 
 ForgeHacks December 2026 · **Track: Open Innovation**
 
@@ -47,6 +47,8 @@ The model proposes and the code decides, so an answer from the model that the pa
 ![Sample carts on the try page](docs/images/try-page.jpg)
 
 These are live checks, so results depend on what each store shows at that moment.
+
+To use Cartzz with your own carts, [install the extension from the Chrome Web Store](https://chromewebstore.google.com/detail/cartzz/fphgfconmfjpkihelnnnpodfdhdejkjf).
 
 ## Run it locally
 
